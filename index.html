@@ -367,15 +367,15 @@ body{background:#F2F2F7;min-height:100vh;direction:rtl;}
   </div>
 </div>
 
+<script src="auth.js"></script>
 <script>
-var PASS='1108362599';
 // ── Branch ID Helpers ──
 function genBranchId(){return 'br_'+Date.now()+'_'+Math.random().toString(36).slice(2,6);}
 function vMatchBranch(v,brId,idx){if(brId&&v.branchId)return v.branchId===brId;return parseInt(v.branchIdx)===parseInt(idx);}
 function eBranchMatch(e,brId,idx){if(_validId(brId)&&_validId(e.branchId))return e.branchId===brId;return parseInt(e.branchIdx)===parseInt(idx);}
 
 
-var FB='https://firestore.googleapis.com/v1/projects/rshaf-system/databases/(default)/documents';
+var FB=window.RS_FB||'https://firestore.googleapis.com/v1/projects/rshaf-system/databases/(default)/documents';
 var KEY='AIzaSyDmZl0xEqSfc7lJLeKTc-2R4INXb1d8xZ8';
 var MODS=[
   {id:'employees',   n:'الموظفون',           i:'👥', pts:false},
@@ -410,35 +410,42 @@ function del(){p=p.slice(0,-1);upd();document.getElementById('lerr').textContent
 
 
 
-function doLogin(){
-  if(p===PASS){
-    curRole='super'; curUser=null;
-    go('pg-home'); buildHome(); loadAll();
-  } else {
-    var tryLogin=function(){
-      var emp=emps.find(function(e){return e.pin===p;});
-      if(emp){
-        curRole='supervisor'; curUser=emp;
-        document.getElementById('sup-title').textContent='مرحباً، '+emp.name;
-        go('pg-sup'); loadAll().then(function(){loadBadges();});
-      } else {
-        document.getElementById('pdisp').classList.add('err');
-        document.getElementById('lerr').textContent='كلمة السر غير صحيحة';
-        p=''; upd();
-      }
-    };
-    if(emps.length===0){
-      loadEmpsOnly(tryLogin).catch(function(e){
-        document.getElementById('pdisp').classList.add('err');
-        document.getElementById('lerr').textContent='تعذّر الاتصال بالخادم — '+(e&&e.message||'')+'. حاول بعد قليل';
-        p='';upd();
-      });
+function _loginErr(msg){
+  document.getElementById('pdisp').classList.add('err');
+  document.getElementById('lerr').textContent=msg;
+  p='';upd();
+}
+var _loggingIn=false;
+async function doLogin(){
+  if(_loggingIn)return;_loggingIn=true;
+  var btn=document.getElementById('lbtn');btn.disabled=true;
+  var pin=p;
+  try{
+    try{await authSignIn(pin);}
+    catch(e){_loginErr(_isBadLogin(e)?'كلمة السر غير صحيحة':'تعذّر الاتصال بالخادم — '+(e&&e.message||'')+'. حاول بعد قليل');return;}
+    var r=null;
+    try{r=await authRoleOf(_auth.uid);}
+    catch(e){authSignOut();_loginErr('تعذّر الاتصال بالخادم — '+(e&&e.message||'')+'. حاول بعد قليل');return;}
+    if(r&&r.role==='super'){
+      curRole='super';curUser=null;
+      go('pg-home');buildHome();loadAll();return;
     }
-    else{tryLogin();}
-  }
+    if(r&&r.role==='supervisor'&&r.empId){
+      try{await loadEmpsOnly();}catch(e){authSignOut();_loginErr('تعذّر الاتصال بالخادم — '+(e&&e.message||'')+'. حاول بعد قليل');return;}
+      var emp=emps.find(function(e){return e.id===r.empId;});
+      if(emp){
+        curRole='supervisor';curUser=emp;
+        document.getElementById('sup-title').textContent='مرحباً، '+emp.name;
+        go('pg-sup');loadAll().then(function(){loadBadges();});
+        return;
+      }
+    }
+    authSignOut();
+    _loginErr('هذا الحساب غير مفعّل — راجع المدير');
+  }finally{_loggingIn=false;upd();}
 }
 
-function doLogout(){p='';upd();curRole='super';curUser=null;go('pg-login');}
+function doLogout(){p='';upd();authSignOut();fbInvalidate();emps=[];curRole='super';curUser=null;go('pg-login');}
 
 // ── NAV ──
 function go(id){var el=document.getElementById(id);if(!el){console.error('Page not found:',id);return;}document.querySelectorAll('.pg').forEach(function(x){x.classList.remove('on');});el.classList.add('on');}
@@ -477,7 +484,7 @@ async function _fbFetch(url,opts){
   var delays=[1000,2500,5000,10000];
   for(var a=0;;a++){
     var r=null;
-    try{r=await fetch(url,opts);}catch(e){r=null;}
+    try{var o=Object.assign({},opts||{});o.headers=await authHeaders(o.headers);r=await fetch(url,o);}catch(e){r=null;}
     if(r&&r.ok){
       if(a>0)fbToast('');
       var txt=await r.text();return txt?JSON.parse(txt):{};
@@ -752,7 +759,7 @@ function openDet(id){
     '<div class="av '+avs()[idx%5]+'" style="margin:0 auto 10px;width:54px;height:54px;font-size:19px;">'+(e.name||'؟')[0]+'</div>'+
     '<div style="font-size:17px;font-weight:700;">'+e.name+'</div>'+
     '<div style="font-size:12px;color:#8E8E93;">'+(e.role||'موظف')+'</div>'+
-    (e.pin?'<div style="font-size:10px;background:#F2F2F7;border-radius:5px;padding:2px 10px;display:inline-block;margin-top:7px;font-family:monospace;letter-spacing:2px;">'+e.pin+'</div>':'')+
+    (e.authUid?'<div style="font-size:10px;background:#ECFDF5;color:#065F46;border-radius:5px;padding:2px 10px;display:inline-block;margin-top:7px;">🔐 الدخول مفعّل</div>':'<div style="font-size:10px;background:#FEF3C7;color:#92400E;border-radius:5px;padding:2px 10px;display:inline-block;margin-top:7px;">بدون كلمة سر</div>')+
     '<div style="margin-top:12px;font-size:26px;font-weight:800;" class="'+scls(s)+'">'+s+' نقطة</div>'+
     (onLeaveCnt?'<div style="font-size:11px;color:#92400E;margin-top:5px;">🌴 '+onLeaveCnt+' بإجازة</div>':'')+
     '</div>'+
@@ -764,7 +771,7 @@ function openDet(id){
 }
 function irow(ico,lbl,val,badge){return'<div class="inforow"><span class="infoico">'+ico+'</span><div class="infotxt"><div class="infolvl">'+lbl+'</div><div class="infoval">'+val+'</div></div>'+(badge?badge:'')+'</div>';}
 function expBadge(ds){if(!ds)return'';var d=new Date(ds),n=new Date();n.setHours(0,0,0,0);var df=Math.ceil((d-n)/864e5);var c=df<0?'#DC2626':df<=30?'#D97706':'#16A34A';var bg=df<0?'#FEF2F2':df<=30?'#FFFBEB':'#ECFDF5';var t=df<0?'منتهية':df===0?'اليوم':df<=30?df+' يوم':'سارية';return'<span class="expbadge" style="color:'+c+';background:'+bg+';">'+t+'</span>';}
-async function delEmp(id,name){if(!confirm('حذف '+name+'؟'))return;await fbDel('employees',id);emps=emps.filter(function(x){return x.id!==id;});renderEmps();openSettings('sups');}
+async function delEmp(id,name){if(!confirm('حذف '+name+'؟'))return;var de=emps.find(function(x){return x.id===id;});if(de&&de.authUid){try{await fbDel('roles',de.authUid);}catch(e){}}await fbDel('employees',id);emps=emps.filter(function(x){return x.id!==id;});renderEmps();openSettings('sups');}
 
 // ── ADD/EDIT EMP ──
 function buildMT(){return MODS.filter(function(m){return !m.always;}).map(function(m){return'<div class="mt '+(selM[m.id]?'on':'')+'" onclick="togM(\''+m.id+'\')"><span class="mtico">'+m.i+'</span><span class="mtname">'+m.n+'</span><div class="mtchk">'+(selM[m.id]?'✓':'')+'</div></div>';}).join('');}
@@ -783,7 +790,7 @@ function empForm(e){
   h+='<div class="fgrid"><div><label class="flbl">انتهاء التثقيف</label><input class="finp" id="m-hedu" type="date" value="'+(e?e.healthEduExpiry||'':'')+'" style="margin-bottom:0;"/></div>';
   h+='<div><label class="flbl">انتهاء الشهادة</label><input class="finp" id="m-hcert" type="date" value="'+(e?e.healthCertExpiry||'':'')+'" style="margin-bottom:0;"/></div></div>';
   h+='<label class="flbl" style="margin-top:11px;">كلمة السر</label>';
-  h+='<input class="finp" id="m-pin" type="text" maxlength="10" inputmode="numeric" value="'+(e?e.pin||'':'')+'" placeholder="0000000000" style="font-family:monospace;letter-spacing:3px;font-size:15px;text-align:center;"/>';
+  h+='<input class="finp" id="m-pin" type="text" maxlength="10" inputmode="numeric" value="" placeholder="'+(e&&e.authUid?'اتركها فاضية لإبقاء كلمة السر الحالية':'0000000000')+'" autocomplete="off" style="font-family:monospace;letter-spacing:3px;font-size:15px;text-align:center;"/>';
   h+='<button onclick="gpFn()" style="display:block;margin-bottom:11px;padding:5px 12px;background:#F2F2F7;border:none;border-radius:7px;font-size:11px;color:#5046E5;cursor:pointer;">🔀 توليد عشوائي</button>';
   h+='<div id="m-qnote" style="display:'+(st==='quality'?'block':'none')+';padding:9px 11px;background:#F5F5FF;border-radius:9px;margin-bottom:11px;font-size:11px;color:#3730A3;line-height:1.7;">🔍 مدير الجودة تظهر له دائماً: تقييم الموظفين، تقييم الفروع، الزيارات الأسبوعية، التقييم الشهري، التراخيص. اختر أدناه أي أقسام إضافية تظهر له. نقاطه من التقييم الشهري ← «⚙️ نقاط الأقسام».</div>';
   h+='<div id="m-supmods">';
@@ -808,22 +815,39 @@ async function saveEmp(){
   var pts={};mods.forEach(function(m){var x=document.getElementById('pt-'+m);if(x)pts[m]=parseInt(x.value)||0;});
   document.getElementById('fok').disabled=true;
   var stEl=document.getElementById('m-suptype');
-  if(pin&&emps.some(function(x){return x.pin===pin&&x.id!==editEmpId;})){alert('كلمة السر مستخدمة لمشرف آخر');document.getElementById('fok').disabled=false;return;}
   var prev=editEmpId?(emps.find(function(x){return x.id===editEmpId;})||{}):{};
-  var data={name:name,role:role,phone:phone,healthEduExpiry:hedu,healthCertExpiry:hcert,pin:pin,modules:mods,
+  var oldUid=prev.authUid||''; // يُحفظ قبل الحفظ لأن الكاش يحدّث نفس الكائن
+  var newUid='';
+  if(pin){
+    try{
+      newUid=await authAccountFor(pin);
+      var owner=await authRoleOf(newUid);
+      if(owner&&(owner.role==='super'||(owner.empId&&owner.empId!==editEmpId))){alert('كلمة السر مستخدمة — اختر غيرها');document.getElementById('fok').disabled=false;return;}
+    }catch(e){alert('تعذّر تفعيل كلمة السر: '+(e&&e.message||''));document.getElementById('fok').disabled=false;return;}
+  }
+  var data={name:name,role:role,phone:phone,healthEduExpiry:hedu,healthCertExpiry:hcert,pin:'',modules:mods,
     points:Object.assign({},prev.points||{},pts), // لا تُحذف نقاط «نقاط الأقسام» (الجودة والنماذج)
     supType:stEl?stEl.value:supType(prev),bonusSet:true};
   if(editEmpId){
+    if(newUid)data.authUid=newUid;
     await fbUp('employees',editEmpId,data);
+    if(newUid)await _linkRole(newUid,editEmpId,oldUid);
     var i=emps.findIndex(function(x){return x.id===editEmpId;});
     if(i!==-1)emps[i]=Object.assign(emps[i],data);
     closeM();renderEmps();openDet(editEmpId);
   } else {
+    if(newUid)data.authUid=newUid;
     var res=await fbAdd('employees',Object.assign({},data,{createdAt:new Date().toISOString()}));
     var nid=res.name?res.name.split('/').pop():'';
+    if(newUid&&nid)await _linkRole(newUid,nid,'');
     emps.push(Object.assign({id:nid},data));
     closeM();renderEmps();
   }
+}
+// يربط حساب الدخول بالمشرف، ويلغي صلاحية كلمة السر القديمة
+async function _linkRole(uid,empId,oldUid){
+  await fbUp('roles',uid,{role:'supervisor',empId:empId});
+  if(oldUid&&oldUid!==uid){try{await fbDel('roles',oldUid);}catch(e){}}
 }
 
 // ── SUBS ──
@@ -10399,7 +10423,7 @@ async function _reqCertTask(r){
     var data={empId:supId,title:'تجديد '+lbl+' — '+name,description:'مهمة تلقائية من الطلب #'+(r.no||'')+(r.newCertDate?' — تاريخ الانتهاء الجديد '+r.newCertDate:''),
       deadlineDays:5,importance:5,status:'pending',createdAt:now,date:bizDate(),createdBy:'system',reqId:r.id};
     var id='reqtask_'+String(r.id).replace(/[^\w-]/g,'_');
-    var res=await fetch(FB+'/tasks?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF(data)})});
+    var res=await fetch(FB+'/tasks?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:await authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({fields:toF(data)})});
     if(!res.ok)return; // 409 = المهمة موجودة مسبقاً
     data.id=id;
     if(typeof _tasks!=='undefined'&&Array.isArray(_tasks)&&!_tasks.some(function(t){return t.id===id;}))_tasks.push(data);
@@ -10447,7 +10471,7 @@ async function _reqCreateAuto(t,it,id){
   r.log=[{at:now,by:'system',byName:'النظام',act:'إنشاء طلب تجديد تلقائي',note:'بانتظار اعتماد '+supName}];
   try{
     // documentId ثابت: لو أنشأه مستخدم آخر قبلنا يرجع 409 ونتجاهله
-    var res=await fetch(FB+'/requests?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF(r)})});
+    var res=await fetch(FB+'/requests?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:await authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({fields:toF(r)})});
     if(!res.ok)return;
     r.id=id;_reqList.push(r);
     var docs=_fbCacheDocs('requests');if(docs)docs.push(_fbDoc({name:FB+'/requests/'+id,fields:toF(r),createTime:now}));
