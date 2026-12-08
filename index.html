@@ -8928,6 +8928,7 @@ function _paintReqCard(){
   });
 }
 function renderBadges(){
+  try{renderCmtBanner();}catch(e){}
   setTimeout(_paintReqCard,0);
   ['tasks','whatsapp','issues','licenses','requests'].forEach(function(sec){
     var cnt=_badges[sec]||0;
@@ -9989,7 +9990,7 @@ async function loadReqBadge(){
   try{
     await _reqLoad();
     var me=_reqMe();
-    _badges.requests=_reqList.filter(function(r){return _reqNeedsMe(r,me);}).length;
+    _badges.requests=_reqList.filter(function(r){return _reqNeedsMe(r,me)||_reqCmtUnreadFor(r,me);}).length; // بانتظاري + تعليقات جديدة
     window._reqUnseenCnt=_reqList.filter(function(r){return _reqUnseen(r,me);}).length;
     renderBadges();
   }catch(e){console.warn('req badge',e);}
@@ -10088,6 +10089,8 @@ function _reqCard(r,me){
   var who=_reqCurrentWho(r);
   if(who&&(REQ_ST[r.status]||{}).open||r.status==='done')h+='<span style="font-size:10px;color:#636366;">عند: <b>'+esc(who===me?'أنت':_reqWhoName(who))+'</b></span>';
   if(od)h+='<span style="font-size:10px;font-weight:700;color:#DC2626;">⏰ متأخر</span>';
+  if(_reqCmtUnreadFor(r,me))h+='<span style="font-size:10px;font-weight:800;padding:3px 8px;border-radius:6px;background:#DC2626;color:#fff;">💬 تعليق جديد</span>';
+  else if((r.comments||[]).length)h+='<span style="font-size:10px;color:#636366;">💬 '+r.comments.length+'</span>';
   if(lv)h+='<span style="font-size:10px;padding:2px 6px;border-radius:5px;border:1px solid '+lv.color+';color:'+lv.color+';">'+esc(lv.name)+'</span>';
   h+='<span style="font-size:10px;color:#8E8E93;margin-inline-start:auto;">'+_reqAgeTxt(r)+'</span>';
   h+='</div></div></div></div>';
@@ -10623,6 +10626,89 @@ function _reqOfferWA(r,who,title){
 }
 
 // ══ تفاصيل الطلب ══
+// ══ تعليقات الطلبات + تنبيه واضح للطرف الآخر ══
+// التعليقات تُحفظ في الطلب (comments)، ومن لم يقرأها بعد في cmtUnread — يظهر له رقم أحمر على أيقونة الطلبات
+// وشريط أحمر أعلى صفحته الرئيسية حتى يفتح الطلب
+function _reqCmtUnreadFor(r,me){me=me||_reqMe();return !!me&&Array.isArray(r.cmtUnread)&&r.cmtUnread.indexOf(me)!==-1;}
+// من يُبلَّغ بالتعليق: كل أطراف الطلب (رافعه، المعتمدون، المنفّذ، مشرف الفرع، والمدير) ما عدا كاتب التعليق
+function _reqCmtTargets(r,me){
+  var ids={};
+  var add=function(x){if(x&&x!=='system')ids[x]=1;};
+  add(r.requesterId);(r.chain||[]).forEach(function(c){add(c.who);});add(r.executor&&r.executor.who);
+  var br=_reqBranchInfo(r.branchId);if(br)add(br.owner);
+  if(r.certSubId){var sb=(subs||[]).find(function(x){return x.id===r.certSubId;});if(sb)add(sb.supervisorId);}
+  add('admin');
+  delete ids[me];
+  return Object.keys(ids);
+}
+function _reqCommentsHtml(r,me){
+  var list=Array.isArray(r.comments)?r.comments:[];
+  var h='<div class="sechd">💬 التعليقات'+(list.length?' ('+list.length+')':'')+'</div>';
+  h+='<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">';
+  list.forEach(function(c){
+    var mine=c.by===me;
+    h+='<div style="padding:9px 11px;border-radius:11px;font-size:13px;line-height:1.6;white-space:pre-wrap;'+(mine?'background:#EEF0FF;margin-inline-start:24px;':'background:#FEF3C7;margin-inline-end:24px;border:1px solid #FCD34D;')+'">'+
+      '<div style="font-size:10px;font-weight:700;color:'+(mine?'#5046E5':'#92400E')+';margin-bottom:3px;">'+esc(mine?'أنت':c.byName||'')+' · '+_reqFmtDT(c.at)+'</div>'+esc(c.text||'')+'</div>';
+  });
+  h+='</div>';
+  h+='<div style="display:flex;gap:6px;margin-bottom:12px;"><textarea class="finp" id="rq-cmt" rows="2" style="margin:0;flex:1;resize:none;" placeholder="اكتب تعليقاً..."></textarea>'+
+    '<button id="rq-cmt-btn" onclick="reqAddComment()" style="padding:0 14px;background:#5046E5;color:#fff;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;">إرسال</button></div>';
+  return h;
+}
+async function reqAddComment(){
+  var r=_reqList.find(function(x){return x.id===window._reqOpenId;});if(!r)return;
+  var ta=document.getElementById('rq-cmt');var text=(ta&&ta.value||'').trim();
+  if(!text){alert('اكتب التعليق');return;}
+  var btn=document.getElementById('rq-cmt-btn');if(btn){btn.disabled=true;btn.textContent='...';}
+  try{
+    await _reqLoad(true);
+    r=_reqList.find(function(x){return x.id===window._reqOpenId;})||r;
+    var me=_reqMe(),now=new Date().toISOString();
+    var comments=(Array.isArray(r.comments)?r.comments.slice():[]).concat([{at:now,by:me,byName:_reqMeName(),text:text}]);
+    var unread=(Array.isArray(r.cmtUnread)?r.cmtUnread.slice():[]);
+    _reqCmtTargets(r,me).forEach(function(x){if(unread.indexOf(x)===-1)unread.push(x);});
+    unread=unread.filter(function(x){return x!==me;});
+    var upd={comments:comments,cmtUnread:unread,lastCommentAt:now,updatedAt:now,log:_reqLog(r,'💬 تعليق',text)};
+    await fbUp('requests',r.id,upd);Object.assign(r,upd);
+    openRequest(r.id);
+    renderRequests();
+  }catch(e){if(btn){btn.disabled=false;btn.textContent='إرسال';}throw e;}
+}
+// عند فتح الطلب: اعتبر التعليقات مقروءة
+async function _reqCmtMarkRead(r){
+  var me=_reqMe();if(!_reqCmtUnreadFor(r,me))return;
+  var unread=r.cmtUnread.filter(function(x){return x!==me;});
+  r.cmtUnread=unread;
+  try{await fbUp('requests',r.id,{cmtUnread:unread});}catch(e){console.warn('cmt read',e);}
+  loadReqBadge();
+}
+// شريط أحمر أعلى الصفحة الرئيسية بالتعليقات غير المقروءة
+function renderCmtBanner(){
+  var me=_reqMe();
+  var list=(window._reqList||[]).filter(function(r){return _reqCmtUnreadFor(r,me);});
+  list.sort(function(a,b){return (b.lastCommentAt||'').localeCompare(a.lastCommentAt||'');});
+  ['sup-body','pg-home'].forEach(function(pid){
+    var host=document.getElementById(pid);if(!host)return;
+    var box=host.querySelector('.cmt-banner');
+    if(!list.length){if(box)box.remove();return;}
+    if(!box){
+      box=document.createElement('div');box.className='cmt-banner';
+      var grid=host.querySelector('.mgrid');if(!grid)return;
+      grid.parentNode.insertBefore(box,grid);
+    }
+    var h='<div style="background:#DC2626;color:#fff;border-radius:14px;padding:12px 13px;margin-bottom:14px;box-shadow:0 3px 10px rgba(220,38,38,.35);">';
+    h+='<div style="font-size:14px;font-weight:800;margin-bottom:8px;">💬 لديك '+(list.length===1?'تعليق جديد':list.length+' تعليقات جديدة')+' على الطلبات</div>';
+    list.slice(0,4).forEach(function(r){
+      var c=(r.comments||[]).slice(-1)[0]||{};
+      h+='<div onclick="_reqOpenFromBanner(\''+r.id+'\')" style="background:#fff;color:#1C1C1E;border-radius:10px;padding:9px 11px;margin-top:6px;cursor:pointer;">'+
+        '<div style="font-size:11px;font-weight:700;color:#DC2626;">'+esc(c.byName||'')+' · طلب #'+r.no+' — '+esc(r.title||'')+'</div>'+
+        '<div style="font-size:12px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+esc(c.text||'')+'</div></div>';
+    });
+    if(list.length>4)h+='<div style="font-size:11px;margin-top:6px;opacity:.9;">و'+(list.length-4)+' أخرى — افتح الطلبات</div>';
+    box.innerHTML=h+'</div>';
+  });
+}
+async function _reqOpenFromBanner(id){if(!_reqList.length||!_reqCfg)await _reqLoad();openRequest(id);}
 async function openRequest(id){
   var r=_reqList.find(function(x){return x.id===id;});if(!r)return;
   window._reqOpenId=id;
@@ -10657,6 +10743,7 @@ async function openRequest(id){
   h+='<div id="rq-photos" style="margin-bottom:10px;">'+(r.photoCount||r.afterPhotoCount?'<div style="font-size:11px;color:#8E8E93;">جاري تحميل الصور...</div>':'')+'</div>';
   // الإجراءات
   h+=_reqActionsHtml(r,me,admin);
+  h+=_reqCommentsHtml(r,me);
   // السجل
   h+='<div class="sechd">🕓 السجل</div><div style="display:flex;flex-direction:column;gap:5px;margin-bottom:12px;">';
   (r.log||[]).slice().reverse().forEach(function(l){
@@ -10665,6 +10752,7 @@ async function openRequest(id){
   h+='</div>';
   h+='<button class="fcancel" style="width:100%;" onclick="closeM()">إغلاق</button>';
   showM(h);
+  _reqCmtMarkRead(r);
   if(r.photoCount||r.afterPhotoCount){
     try{
       var ph=await _reqLoadPhotos(id);
