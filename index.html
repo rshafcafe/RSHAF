@@ -5254,6 +5254,7 @@ async function saveNewTask(){
 
 async function changeTaskStatus(taskId,newStatus){
   var t=_tasks.find(function(x){return x.id===taskId;});if(!t)return;
+  if(newStatus==='done'&&t.status!=='done'&&t.reqId&&t.certSubId)return certTaskConfirm(taskId); // مهمة شهادة صحية: لازم بيانات الشهادة الجديدة
   await fbUp('tasks',taskId,{status:newStatus,updatedAt:new Date().toISOString()});
   t.status=newStatus;
   var body=document.getElementById('tasks-body');
@@ -5322,6 +5323,8 @@ function renderSupTasksPage(body){
 
 // المشرف يؤكد تنفيذ مهمة
 function supConfirmTask(taskId){
+  var ct=(_tasks||[]).find(function(x){return x.id===taskId;});
+  if(ct&&ct.reqId&&ct.certSubId)return certTaskConfirm(taskId);
   showM('<div class="shtitle">تأكيد التنفيذ</div>'+
     '<label class="flbl">ملاحظة التنفيذ <span style="color:#DC2626;">*</span> إجبارية</label>'+
     '<textarea class="finp" id="task-note" rows="3" style="resize:none;height:80px;" placeholder="اكتب ما تم تنفيذه..."></textarea>'+
@@ -9948,6 +9951,7 @@ function _reqCurrentWho(r){
   return '';
 }
 function _reqNeedsMe(r,me){me=me||_reqMe();if(me==='admin'&&r.status==='done')return false; // بانتظاري للمدير: التنفيذ والاعتماد فقط
+  if(r.status==='in_progress'&&r.certSubId&&r.taskId)return false; // رُفع الطلب وينتظر إتمام مهمة المشرف
   return !!me&&_reqCurrentWho(r)===me;}
 function _reqAgeH(r){var t=Date.parse(r.createdAt||'');return isNaN(t)?0:(Date.now()-t)/36e5;}
 function _reqOverdue(r){
@@ -10397,7 +10401,7 @@ function reqCertUploaded(){
   _certUpFile=null;
   var h='<div class="shtitle">📤 تم رفع الطلب — #'+r.no+'</div>';
   h+='<div style="font-size:12px;color:#636366;text-align:center;margin-bottom:12px;">'+esc(r.title||'')+'</div>';
-  h+='<div style="font-size:12px;background:#F0FDFA;color:#0F766E;border-radius:9px;padding:9px 11px;margin-bottom:12px;line-height:1.7;">يُغلق الطلب وتُنشأ مهمة للمشرف <b>«تجديد شهادة صحية»</b> — المدة 5 أيام، الخصم 5. أرفق المستند أو اكتب رقم الطلب (واحد منهما على الأقل).</div>';
+  h+='<div style="font-size:12px;background:#F0FDFA;color:#0F766E;border-radius:9px;padding:9px 11px;margin-bottom:12px;line-height:1.7;">تُنشأ مهمة للمشرف <b>«تجديد شهادة صحية»</b> — المدة 5 أيام، الخصم 5، ويُغلق الطلب عندما يُتمّها ويدخل بيانات الشهادة الجديدة. أرفق المستند أو اكتب رقم الطلب (واحد منهما على الأقل).</div>';
   h+='<label class="flbl">📎 المستند (صورة أو PDF)</label>';
   h+='<label style="display:flex;align-items:center;gap:8px;padding:12px;border:1.5px dashed #C7C7CC;border-radius:10px;cursor:pointer;margin-bottom:11px;font-size:13px;color:#636366;"><span style="font-size:20px;">📎</span><span id="cu-fname">اختر ملفاً</span>'+
     '<input type="file" accept="image/*,application/pdf" style="display:none;" onchange="_certPickFile(this)"/></label>';
@@ -10433,13 +10437,15 @@ async function reqCertUploadedSave(){
     r=fresh;
     var now=new Date().toISOString(),behalf=_reqIsAdmin()&&_reqCurrentWho(r)!==_reqMe()?' (بالنيابة)':'';
     var taskId=await _certCreateTask(r,note,_certUpFile);
-    var upd={status:'closed',doneAt:now,closedAt:now,updatedAt:now,uploadNote:note,uploadFile:_certUpFile?_certUpFile.name:'',taskId:taskId||'',
-      log:_reqLog(r,'تم رفع الطلب'+behalf,(note?note+'\n':'')+(_certUpFile?'📎 '+_certUpFile.name+'\n':'')+(taskId?'أُنشئت مهمة للمشرف: تجديد شهادة صحية (5 أيام، خصم 5)':'⚠️ لم تُنشأ مهمة — الموظف بدون مشرف'))};
+    // الطلب يبقى مفتوحاً حتى يُتمّ المشرف المهمة ويدخل بيانات الشهادة الجديدة (بدون مشرف → يُغلق مباشرة)
+    var upd={updatedAt:now,uploadedAt:now,uploadNote:note,uploadFile:_certUpFile?_certUpFile.name:'',taskId:taskId||'',
+      log:_reqLog(r,'تم رفع الطلب'+behalf,(note?note+'\n':'')+(_certUpFile?'📎 '+_certUpFile.name+'\n':'')+(taskId?'أُنشئت مهمة للمشرف: تجديد شهادة صحية (5 أيام، خصم 5) — يُغلق الطلب عند إتمامها':'⚠️ لم تُنشأ مهمة — الموظف بدون مشرف'))};
+    if(!taskId){upd.status='closed';upd.doneAt=now;upd.closedAt=now;}
     if(!r.seenAt)upd.seenAt=now;if(!r.workAt)upd.workAt=now;
     await fbUp('requests',r.id,upd);
     Object.assign(r,upd);
     closeM();_reqAfterChange();
-    alert(taskId?'✓ تم — أُغلق الطلب وأُرسلت مهمة «تجديد شهادة صحية» للمشرف':'✓ أُغلق الطلب (الموظف بدون مشرف، فلم تُنشأ مهمة)');
+    alert(taskId?'✓ أُرسلت مهمة «تجديد شهادة صحية» للمشرف — يُغلق الطلب عند إتمامها':'✓ أُغلق الطلب (الموظف بدون مشرف، فلم تُنشأ مهمة)');
   }catch(e){btn.disabled=false;btn.textContent='إعادة المحاولة';throw e;}
 }
 // يعيد معرّف المهمة، أو '' إن لم يكن للموظف مشرف
@@ -10453,7 +10459,7 @@ async function _certCreateTask(r,note,file){
   var data={empId:supId,title:'تجديد '+lbl+' — '+name,
     description:(note?'📨 '+note:'')+(file?(note?' · ':'')+'📎 مرفق مستند':'')+' · من الطلب #'+(r.no||''),
     deadlineDays:5,importance:5,status:'pending',createdAt:new Date().toISOString(),date:bizDate(),createdBy:'system',
-    reqId:r.id,reqNote:note||'',hasFile:!!file,fileName:file?file.name:''};
+    reqId:r.id,reqNote:note||'',hasFile:!!file,fileName:file?file.name:'',certSubId:r.certSubId,certField:r.certField||'healthCertExpiry'};
   if(file){
     var fr=await fetch(FB+'/taskFiles?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF({taskId:id,name:file.name,type:file.type,data:file.data,at:new Date().toISOString()})})});
     if(!fr.ok&&fr.status!==409)throw Object.assign(new Error('تعذّر رفع المستند ('+fr.status+')'),{fb:true});
@@ -10465,6 +10471,54 @@ async function _certCreateTask(r,note,file){
   data.id=id;
   if(typeof _tasks!=='undefined'&&Array.isArray(_tasks)){_tasks=_tasks.filter(function(t){return t.id!==id;});_tasks.push(data);}
   return id;
+}
+// إتمام مهمة «تجديد شهادة صحية»: إجباري إدخال تاريخ انتهاء الشهادة الجديدة → تتحدّث بيانات الموظف ويُغلق الطلب
+function certTaskConfirm(taskId){
+  var t=(_tasks||[]).find(function(x){return x.id===taskId;});if(!t)return;
+  var lbl=t.certField==='healthEduExpiry'?'التثقيف الصحي':'الشهادة الصحية';
+  showM('<div class="shtitle">✅ تم التنفيذ — '+esc(t.title||'')+'</div>'+
+    '<div style="font-size:12px;background:#F0FDFA;color:#0F766E;border-radius:9px;padding:9px 11px;margin-bottom:12px;line-height:1.7;">أدخل بيانات '+lbl+' الجديدة — تُحدَّث في بيانات الموظف ويُغلق الطلب تلقائياً.</div>'+
+    '<label class="flbl">تاريخ انتهاء '+lbl+' الجديد <span style="color:#DC2626;">*</span></label><input class="finp" id="ct-date" type="date"/>'+
+    '<label class="flbl">رقم الشهادة (اختياري)</label><input class="finp" id="ct-no" inputmode="numeric" placeholder="رقم الشهادة الجديدة"/>'+
+    '<label class="flbl">ملاحظة (اختياري)</label><textarea class="finp" id="ct-note" rows="2" style="resize:none;"></textarea>'+
+    '<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button>'+
+    '<button class="fok" id="fok" onclick="certTaskSave(\''+taskId+'\')">تأكيد ✓</button></div>');
+}
+async function certTaskSave(taskId){
+  var t=(_tasks||[]).find(function(x){return x.id===taskId;});if(!t)return;
+  var d=(document.getElementById('ct-date').value||'').trim();
+  var no=(document.getElementById('ct-no').value||'').trim();
+  var note=(document.getElementById('ct-note').value||'').trim();
+  if(!d){alert('أدخل تاريخ انتهاء الشهادة الجديدة');return;}
+  var left=certDaysLeft(d);
+  if(left!==null&&left<=30&&!confirm('التاريخ المدخل ينتهي خلال '+left+' يوم — متأكد؟'))return;
+  var btn=document.getElementById('fok');if(btn){btn.disabled=true;btn.textContent='جاري...';}
+  try{
+    var field=t.certField||'healthCertExpiry',now=new Date().toISOString();
+    // 1) بيانات الموظف
+    var cu={};cu[field]=d;if(no)cu[field==='healthEduExpiry'?'healthEduNo':'healthCertNo']=no;
+    await fbUp('subEmployees',t.certSubId,cu);
+    var sb=(subs||[]).find(function(x){return x.id===t.certSubId;});if(sb)Object.assign(sb,cu);
+    // 2) المهمة
+    var cnote='الشهادة الجديدة: تنتهي '+d+(no?' · رقم '+no:'')+(note?' — '+note:'');
+    var tu={status:'done',completedNote:cnote,completedAt:now,newCertDate:d};
+    await fbUp('tasks',taskId,tu);Object.assign(t,tu);
+    // 3) إغلاق الطلب
+    try{
+      await _reqLoad(true);
+      var r=_reqList.find(function(x){return x.id===t.reqId;});
+      if(r&&REQ_ST[r.status]&&(REQ_ST[r.status].open||r.status==='done')){
+        var ru={status:'closed',closedAt:now,updatedAt:now,doneAt:r.doneAt||now,newCertDate:d,
+          log:_reqLog(r,'إغلاق — أتمّ المشرف المهمة',cnote)};
+        await fbUp('requests',r.id,ru);Object.assign(r,ru);
+      }
+    }catch(e){console.warn('close cert req',e);}
+    closeM();
+    loadReqBadge();
+    var b1=document.getElementById('tasks-body');if(b1&&document.getElementById('pg-tasks').classList.contains('on'))renderTasksAdmin(b1);
+    var b2=document.getElementById('sup-mod-body');if(b2&&curRole==='supervisor')renderSupTasksPage(b2);
+    alert('✓ تم — حُدّثت الشهادة وأُغلق الطلب');
+  }catch(e){if(btn){btn.disabled=false;btn.textContent='إعادة المحاولة';}throw e;}
 }
 // فتح مرفق المهمة
 async function openTaskFile(taskId){
@@ -10646,7 +10700,8 @@ function _reqActionsHtml(r,me,admin){
   if(r.status==='needs_info'&&(isReq||admin))b.push(_reqBtn('📝 إرسال التوضيح','reqAct(\'reply\')','#5046E5'));
   if(r.status==='in_progress'&&(isCur||admin)){
     // مراحل المنفّذ بالترتيب: تم الاطلاع ← جاري التنفيذ ← تم التنفيذ
-    if(r.certSubId)b.push(_reqBtn('📤 تم رفع الطلب'+onBehalf,'reqCertUploaded()','#0D9488'));
+    if(r.certSubId&&r.taskId)b.push('<div style="width:100%;font-size:12px;font-weight:700;color:#0F766E;background:#F0FDFA;border-radius:10px;padding:10px;text-align:center;">📤 تم رفع الطلب — بانتظار المشرف لإتمام مهمة «تجديد شهادة صحية»</div>');
+    else if(r.certSubId)b.push(_reqBtn('📤 تم رفع الطلب'+onBehalf,'reqCertUploaded()','#0D9488'));
     else if(!r.seenAt)b.push(_reqBtn('👁️ تم الاطلاع'+onBehalf,'reqStage(\'seen\')','#2563EB'));
     else if(!r.workAt)b.push(_reqBtn('🔨 جاري التنفيذ'+onBehalf,'reqStage(\'work\')','#D97706'));
     else b.push(_reqBtn('✅ تم التنفيذ'+onBehalf,'reqAct(\'done\')','#0D9488'));
