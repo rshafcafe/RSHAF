@@ -5184,6 +5184,7 @@ function _renderTaskCard(t,isAdmin){
   h+='<span style="font-size:10px;background:#F2F2F7;color:#636366;padding:2px 7px;border-radius:5px;">'+t.deadlineDays+' يوم</span>';
   h+='<span style="font-size:10px;background:'+(daysLeft<0&&t.status==='pending'?'#FEE2E2':'#F2F2F7')+';color:'+(daysLeft<0&&t.status==='pending'?'#DC2626':'#636366')+';padding:2px 7px;border-radius:5px;">'+daysLeftLabel+'</span>';
   h+='</div>';
+  if(t.hasFile)h+='<button onclick="openTaskFile(\''+t.id+'\')" style="margin-top:7px;padding:6px 11px;background:#EFF6FF;color:#2563EB;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">📎 فتح المستند'+(t.fileName?' — '+esc(t.fileName):'')+'</button>';
   if(t.completedNote)h+='<div style="font-size:11px;color:#5046E5;margin-top:5px;">📝 '+t.completedNote+'</div>';
   h+='</div>';
   h+='<div style="text-align:center;flex-shrink:0;">';
@@ -9946,7 +9947,8 @@ function _reqCurrentWho(r){
   if(r.status==='needs_info'||r.status==='done')return r.requesterId;
   return '';
 }
-function _reqNeedsMe(r,me){me=me||_reqMe();return !!me&&_reqCurrentWho(r)===me;}
+function _reqNeedsMe(r,me){me=me||_reqMe();if(me==='admin'&&r.status==='done')return false; // بانتظاري للمدير: التنفيذ والاعتماد فقط
+  return !!me&&_reqCurrentWho(r)===me;}
 function _reqAgeH(r){var t=Date.parse(r.createdAt||'');return isNaN(t)?0:(Date.now()-t)/36e5;}
 function _reqOverdue(r){
   var st=REQ_ST[r.status];if(!st||!st.open)return false;
@@ -10386,24 +10388,94 @@ async function reqAutoRenewals(){
     }
   }catch(e){console.warn('auto renewals',e);}
 }
-// طلب شهادة صحية/تثقيف صحي تم تنفيذه → مهمة تلقائية لمشرف الموظف: المدة 5 أيام، الخصم 5
-// معرّف المهمة مبني على معرّف الطلب حتى لا تتكرر (لو أُعيد فتح الطلب وتنفيذه مرة أخرى)
-async function _reqCertTask(r){
-  if(!r||!r.certSubId||!r.id)return;
+// ══ الشهادات الصحية: «تم رفع الطلب» ← مهمة للمشرف مرفق فيها مستند أو رسالة رقم الطلب ══
+// المنفّذ يضغط «تم رفع الطلب» ويرفق مستنداً (صورة/PDF) أو يكتب رقم الطلب → يُغلق الطلب
+// وتُنشأ مهمة لمشرف الموظف «تجديد شهادة صحية — الاسم» مدتها 5 أيام وخصمها 5
+var _certUpFile=null;
+function reqCertUploaded(){
+  var r=_reqList.find(function(x){return x.id===window._reqOpenId;});if(!r)return;
+  _certUpFile=null;
+  var h='<div class="shtitle">📤 تم رفع الطلب — #'+r.no+'</div>';
+  h+='<div style="font-size:12px;color:#636366;text-align:center;margin-bottom:12px;">'+esc(r.title||'')+'</div>';
+  h+='<div style="font-size:12px;background:#F0FDFA;color:#0F766E;border-radius:9px;padding:9px 11px;margin-bottom:12px;line-height:1.7;">يُغلق الطلب وتُنشأ مهمة للمشرف <b>«تجديد شهادة صحية»</b> — المدة 5 أيام، الخصم 5. أرفق المستند أو اكتب رقم الطلب (واحد منهما على الأقل).</div>';
+  h+='<label class="flbl">📎 المستند (صورة أو PDF)</label>';
+  h+='<label style="display:flex;align-items:center;gap:8px;padding:12px;border:1.5px dashed #C7C7CC;border-radius:10px;cursor:pointer;margin-bottom:11px;font-size:13px;color:#636366;"><span style="font-size:20px;">📎</span><span id="cu-fname">اختر ملفاً</span>'+
+    '<input type="file" accept="image/*,application/pdf" style="display:none;" onchange="_certPickFile(this)"/></label>';
+  h+='<label class="flbl">رقم الطلب / رسالة</label><textarea class="finp" id="cu-note" rows="3" placeholder="مثال: رقم الطلب في بلدي 123456"></textarea>';
+  h+='<div class="fbrow"><button class="fcancel" onclick="openRequest(\''+r.id+'\')">رجوع</button><button class="fok" id="fok" onclick="reqCertUploadedSave()">تأكيد</button></div>';
+  showM(h);
+}
+async function _certPickFile(input){
+  var f=input.files&&input.files[0];var lbl=document.getElementById('cu-fname');
+  _certUpFile=null;if(!f)return;
   try{
-    var sb=(subs||[]).find(function(x){return x.id===r.certSubId;});
-    var supId=sb&&sb.supervisorId;if(!supId)return;
-    var name=(sb&&sb.name)||r.certSubName||'';
-    var lbl=r.certField==='healthEduExpiry'?'تثقيف صحي':'شهادة صحية';
-    var now=new Date().toISOString();
-    var data={empId:supId,title:'تجديد '+lbl+' — '+name,description:'مهمة تلقائية من الطلب #'+(r.no||'')+(r.newCertDate?' — تاريخ الانتهاء الجديد '+r.newCertDate:''),
-      deadlineDays:5,importance:5,status:'pending',createdAt:now,date:bizDate(),createdBy:'system',reqId:r.id};
-    var id='reqtask_'+String(r.id).replace(/[^\w-]/g,'_');
-    var res=await fetch(FB+'/tasks?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF(data)})});
-    if(!res.ok)return; // 409 = المهمة موجودة مسبقاً
-    data.id=id;
-    if(typeof _tasks!=='undefined'&&Array.isArray(_tasks)&&!_tasks.some(function(t){return t.id===id;}))_tasks.push(data);
-  }catch(e){console.warn('cert task',e);}
+    var data,type=f.type||'';
+    if(/^image\//.test(type)){data=await _reqCompress(f);type='image/jpeg';}
+    else if(type==='application/pdf'||/\.pdf$/i.test(f.name)){
+      if(f.size>700*1024)throw new Error('حجم ملف PDF أكبر من 700 كيلوبايت — صغّره أو أرسل صورة بدلاً منه');
+      data=await new Promise(function(res,rej){var fr=new FileReader();fr.onload=function(){res(fr.result);};fr.onerror=function(){rej(new Error('تعذّر قراءة الملف'));};fr.readAsDataURL(f);});
+      type='application/pdf';
+    } else throw new Error('الملف لازم يكون صورة أو PDF');
+    _certUpFile={name:f.name,type:type,data:data};
+    if(lbl)lbl.textContent='✓ '+f.name;
+  }catch(e){alert(e.message);input.value='';if(lbl)lbl.textContent='اختر ملفاً';}
+}
+async function reqCertUploadedSave(){
+  var r=_reqList.find(function(x){return x.id===window._reqOpenId;});if(!r)return;
+  var note=((document.getElementById('cu-note')||{}).value||'').trim();
+  if(!note&&!_certUpFile){alert('أرفق المستند أو اكتب رقم الطلب');return;}
+  var btn=document.getElementById('fok');btn.disabled=true;btn.textContent='جاري...';
+  try{
+    await _reqLoad(true);
+    var fresh=_reqList.find(function(x){return x.id===r.id;});
+    if(!fresh){alert('الطلب محذوف');closeM();renderRequests();return;}
+    if(fresh.status!==r.status){alert('تم تحديث الطلب من شخص آخر — راجع حالته الجديدة');openRequest(r.id);return;}
+    r=fresh;
+    var now=new Date().toISOString(),behalf=_reqIsAdmin()&&_reqCurrentWho(r)!==_reqMe()?' (بالنيابة)':'';
+    var taskId=await _certCreateTask(r,note,_certUpFile);
+    var upd={status:'closed',doneAt:now,closedAt:now,updatedAt:now,uploadNote:note,uploadFile:_certUpFile?_certUpFile.name:'',taskId:taskId||'',
+      log:_reqLog(r,'تم رفع الطلب'+behalf,(note?note+'\n':'')+(_certUpFile?'📎 '+_certUpFile.name+'\n':'')+(taskId?'أُنشئت مهمة للمشرف: تجديد شهادة صحية (5 أيام، خصم 5)':'⚠️ لم تُنشأ مهمة — الموظف بدون مشرف'))};
+    if(!r.seenAt)upd.seenAt=now;if(!r.workAt)upd.workAt=now;
+    await fbUp('requests',r.id,upd);
+    Object.assign(r,upd);
+    closeM();_reqAfterChange();
+    alert(taskId?'✓ تم — أُغلق الطلب وأُرسلت مهمة «تجديد شهادة صحية» للمشرف':'✓ أُغلق الطلب (الموظف بدون مشرف، فلم تُنشأ مهمة)');
+  }catch(e){btn.disabled=false;btn.textContent='إعادة المحاولة';throw e;}
+}
+// يعيد معرّف المهمة، أو '' إن لم يكن للموظف مشرف
+async function _certCreateTask(r,note,file){
+  var sb=(subs||[]).find(function(x){return x.id===r.certSubId;});
+  if(!sb&&!subs.length){subs=await fbGet('subEmployees');sb=subs.find(function(x){return x.id===r.certSubId;});}
+  var supId=sb&&sb.supervisorId;if(!supId)return '';
+  var name=(sb&&sb.name)||r.certSubName||'';
+  var lbl=r.certField==='healthEduExpiry'?'تثقيف صحي':'شهادة صحية';
+  var id='reqtask_'+String(r.id).replace(/[^\w-]/g,'_');
+  var data={empId:supId,title:'تجديد '+lbl+' — '+name,
+    description:(note?'📨 '+note:'')+(file?(note?' · ':'')+'📎 مرفق مستند':'')+' · من الطلب #'+(r.no||''),
+    deadlineDays:5,importance:5,status:'pending',createdAt:new Date().toISOString(),date:bizDate(),createdBy:'system',
+    reqId:r.id,reqNote:note||'',hasFile:!!file,fileName:file?file.name:''};
+  if(file){
+    var fr=await fetch(FB+'/taskFiles?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF({taskId:id,name:file.name,type:file.type,data:file.data,at:new Date().toISOString()})})});
+    if(!fr.ok&&fr.status!==409)throw Object.assign(new Error('تعذّر رفع المستند ('+fr.status+')'),{fb:true});
+    if(fr.status===409)await fbUp('taskFiles',id,{name:file.name,type:file.type,data:file.data,at:new Date().toISOString()});
+  }
+  var res=await fetch(FB+'/tasks?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF(data)})});
+  if(res.status===409){await fbUp('tasks',id,data);} // نفس الطلب رُفع مرة ثانية → حدّث المهمة
+  else if(!res.ok)throw Object.assign(new Error('تعذّر إنشاء المهمة ('+res.status+')'),{fb:true});
+  data.id=id;
+  if(typeof _tasks!=='undefined'&&Array.isArray(_tasks)){_tasks=_tasks.filter(function(t){return t.id!==id;});_tasks.push(data);}
+  return id;
+}
+// فتح مرفق المهمة
+async function openTaskFile(taskId){
+  var w=window.open('','_blank'); // يُفتح مباشرة حتى لا يمنعه المتصفح
+  try{
+    var d=_fbDoc(await _fbFetch(FB+'/taskFiles/'+encodeURIComponent(taskId)+'?key='+KEY));
+    var m=/^data:([^;]+);base64,(.*)$/.exec(d.data||'');if(!m)throw new Error('المرفق غير موجود');
+    var bin=atob(m[2]),arr=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+    var url=URL.createObjectURL(new Blob([arr],{type:m[1]}));
+    if(w)w.location.href=url;else window.location.href=url;
+  }catch(e){if(w)w.close();alert('تعذّر فتح المرفق — '+(e.message||''));}
 }
 // طلب تجديد تلقائي مفتوح وتم تحديث تاريخ الانتهاء (من صفحة التراخيص أو بيانات الموظف) لأكثر من 30 يوماً → يُغلق تلقائياً
 async function _reqAutoCloseRenewed(licDocs){
@@ -10419,7 +10491,7 @@ async function _reqAutoCloseRenewed(licDocs){
     var now=new Date().toISOString(),log=Array.isArray(r.log)?r.log.slice():[];
     log.push({at:now,by:'system',byName:'النظام',act:'إغلاق تلقائي — تم التجديد',note:'تاريخ الانتهاء الجديد '+cur});
     var upd={status:'closed',closedAt:now,updatedAt:now,log:log};
-    try{await fbUp('requests',r.id,upd);Object.assign(r,upd);await _reqCertTask(r);}catch(e){console.warn('auto close',e);}
+    try{await fbUp('requests',r.id,upd);Object.assign(r,upd);}catch(e){console.warn('auto close',e);}
   }
 }
 async function _reqCreateAuto(t,it,id){
@@ -10574,7 +10646,8 @@ function _reqActionsHtml(r,me,admin){
   if(r.status==='needs_info'&&(isReq||admin))b.push(_reqBtn('📝 إرسال التوضيح','reqAct(\'reply\')','#5046E5'));
   if(r.status==='in_progress'&&(isCur||admin)){
     // مراحل المنفّذ بالترتيب: تم الاطلاع ← جاري التنفيذ ← تم التنفيذ
-    if(!r.seenAt)b.push(_reqBtn('👁️ تم الاطلاع'+onBehalf,'reqStage(\'seen\')','#2563EB'));
+    if(r.certSubId)b.push(_reqBtn('📤 تم رفع الطلب'+onBehalf,'reqCertUploaded()','#0D9488'));
+    else if(!r.seenAt)b.push(_reqBtn('👁️ تم الاطلاع'+onBehalf,'reqStage(\'seen\')','#2563EB'));
     else if(!r.workAt)b.push(_reqBtn('🔨 جاري التنفيذ'+onBehalf,'reqStage(\'work\')','#D97706'));
     else b.push(_reqBtn('✅ تم التنفيذ'+onBehalf,'reqAct(\'done\')','#0D9488'));
     b.push(_reqBtn('❓ طلب توضيح','reqAct(\'info\')','#7C3AED'));
@@ -10716,7 +10789,6 @@ async function reqActSave(act){
     await fbUp('requests',r.id,upd);
     if(_reqActPhotos.length)await _reqSavePhotos(r.id,_reqActPhotos,act==='done'?'after':'info');
     Object.assign(r,upd);
-    if(act==='done')await _reqCertTask(r);
     _reqAfterChange();
     if(next&&next!==me&&next!=='admin')_reqOfferWA(r,next,msg);
     else{closeM();fbToast(msg,'ok');setTimeout(function(){fbToast('');},2500);}
