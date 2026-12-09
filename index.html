@@ -2214,7 +2214,7 @@ function _branchNameById(id){var en=_allBranchEntries().find(function(x){return 
 function ovBranchesSectionHtml(emp,wkSat,wkFri,isAdmin){
   var ov=getOversightBranches(emp,wkSat,wkFri);if(!ov.length)return '';
   var s=_fmt(wkSat),e=_fmt(wkFri);
-  var h='<div class="sechd">'+(supType(emp)==='quality'?'🔍 فروع الجودة — زيارات':'👁️ فروع مدير التشغيل — زيارة فقط')+'</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">';
+  var h='<div class="sechd">'+(supType(emp)==='quality'?'🔍 فروع الجودة — اضغط على الفرع للزيارة والتقييم':'👁️ فروع مدير التشغيل — زيارة فقط')+'</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">';
   ov.forEach(function(b){
     var bv=(visitsList||[]).filter(function(v){return v.empId===emp.id&&v.branchId===b.branchId&&v.date>=s&&v.date<=e;});
     var mV=bv.filter(function(v){return v.time==='morning';}).length,eV=bv.length-mV;
@@ -2333,7 +2333,7 @@ function renderSupVisitsPage(body, selectedWeek){
     '<div style="height:7px;background:#F2F2F7;border-radius:4px;overflow:hidden;"><div style="height:100%;width:'+pct+'%;background:'+pctColor+';border-radius:4px;"></div></div></div>';
   h+='<div style="margin-top:8px;margin-bottom:12px;">'+((window._exemptRequests||[]).find(function(r){return r.empId===emp.id&&r.weekKey===week&&r.status==="pending";})?'<div style="background:#FFFBEB;border-radius:7px;padding:6px 10px;font-size:11px;color:#92400E;">⏳ طلب قيد المراجعة</div>':((window._exemptRequests||[]).find(function(r){return r.empId===emp.id&&r.weekKey===week&&r.status==="approved";})?'<div style="background:#ECFDF5;border-radius:7px;padding:6px 10px;font-size:11px;color:#065F46;font-weight:600;">✓ موافق على الإعفاء</div>':'<button onclick="openExemptRequestFn()" style="width:100%;padding:7px;background:#F9F9FB;color:#636366;border:1px dashed #C7C7CC;border-radius:7px;font-size:11px;cursor:pointer;">⚡ طلب إعفاء من زيارة</button>'))+'</div>';
   if(!branches.length&&!getOversightBranches(emp,wkSat,wkFri).length){h+='<div class="empty-st"><div style="font-size:36px;">🗺️</div><div style="font-size:13px;margin-top:10px;">لا توجد فروع</div></div>';body.innerHTML=h;return;}
-  h+='<div class="sechd">الفروع — اضغط لتسجيل</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">';
+  h+=branches.length?'<div class="sechd">الفروع — اضغط لتسجيل</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">':'<div>';
   branches.forEach(function(b,i){
     var brV=weekVisits.filter(function(v){return vMatchBranch(v,b&&b.branchId||'',i);});
     var mV=brV.filter(function(v){return v.time==='morning';}).length;
@@ -2373,6 +2373,8 @@ function openSupVisitModal(idx,ovBid){
   var b=branches[idx];
   if(ovBid){var en=_allBranchEntries().find(function(x){return x.b.branchId===ovBid;});b=en?en.b:null;idx=-1;window._supVisitBranchIdx=-1;}
   if(!b){alert('الفرع غير موجود');return;}
+  // مدير الجودة: كل زيارة = تقييم للفرع (الحفظ يسجّل التقييم والزيارة معاً)
+  if(isQualityUser()){openBranchEvalForm(-1,b.branchId||'',b.name,true);return;}
   var brName=(ovBid?'👁️ ':'')+b.name;
   var today=bizDate();
   window._svBrId=b.branchId||''; var todayV=visitsList.filter(function(v){return v.empId===emp.id&&vMatchBranch(v,b.branchId,idx)&&v.date===today;});
@@ -2428,7 +2430,12 @@ async function saveSupVisitCounts(idx){
 }
 
 async function delSupVisit(id){
-  if(!confirm('حذف؟'))return;
+  var _v=(visitsList||[]).find(function(x){return x.id===id;});
+  if(_v&&_v.evalId){
+    if(!confirm('حذف الزيارة مع تقييم الفرع المرتبط بها؟'))return;
+    try{await fbDel('branchEvals',_v.evalId);}catch(e){console.warn('del eval',e);}
+    window._branchEvals=(window._branchEvals||[]).filter(function(x){return x.id!==_v.evalId;});
+  } else if(!confirm('حذف؟'))return;
   await fbDel('visits2',id);
   visitsList=visitsList.filter(function(x){return x.id!==id;});
   var body=_supVisitsBody();
@@ -5062,7 +5069,8 @@ function _branchEvalBtn(el){
   openBranchEvalForm(branches.indexOf(b),b.branchId||'',b.name);
 }
 
-function openBranchEvalForm(branchIdx,branchId,branchName){
+function openBranchEvalForm(branchIdx,branchId,branchName,fromVisit){
+  window._beFromVisit=!!fromVisit;
   window._beBranchIdx=branchIdx;
   window._beBranchId=branchId||'';
   window._beBranchName=branchName;
@@ -5070,7 +5078,10 @@ function openBranchEvalForm(branchIdx,branchId,branchName){
   var totalItems=0;
   _beCats().forEach(function(cat){totalItems+=cat.items.length;});
   var html='<div class="shtitle">تقييم فرع — '+branchName+'</div>';
-  html+='<div style="font-size:11px;color:#8E8E93;text-align:center;margin-bottom:8px;">'+today+'</div>';
+  if(isQualityUser()){
+    html+='<div style="font-size:11px;color:#3730A3;background:#F5F5FF;border-radius:9px;padding:7px 10px;margin-bottom:8px;line-height:1.7;">🔍 كل زيارة للفرع = تقييم. حفظ التقييم يسجّل الزيارة تلقائياً بنفس التاريخ والوردية.</div>';
+    html+='<label class="flbl">تاريخ الزيارة</label><input class="finp" id="be-date" type="date" value="'+today+'" max="'+today+'"/>';
+  } else html+='<div style="font-size:11px;color:#8E8E93;text-align:center;margin-bottom:8px;">'+today+'</div>';
   html+='<div style="margin-bottom:10px;">';
   html+='<label class="flbl">الوردية</label>';
   html+='<div style="display:flex;gap:8px;margin-bottom:12px;">';
@@ -5136,12 +5147,14 @@ async function saveBranchEvalForm(){
   var pct=Math.round(yes/total*100);
   var grade=pct>=90?'ممتاز':pct>=70?'جيد جداً':pct>=50?'جيد':pct>=30?'متوسط':'ضعيف';
   var notes=(document.getElementById('be-notes').value||'').trim();
+  var _bd=document.getElementById('be-date'),evDate=(_bd&&_bd.value)||bizDate();
+  if(evDate>bizDate()){alert('لا يمكن اختيار تاريخ في المستقبل');return;}
   var btn=document.getElementById('fok');if(btn){btn.disabled=true;btn.textContent='جاري...';}
   var data={
     supervisorId:curUser?curUser.id:'',supervisorName:curUser?curUser.name:'',
     branchIdx:window._beBranchIdx,branchId:window._beBranchId,branchName:window._beBranchName,
     shift:window._beShift||'morning',
-    date:bizDate(),savedAt:new Date().toISOString(),
+    date:evDate,savedAt:new Date().toISOString(),
     formType:isQualityUser()?'quality_branch':'branch_eval',scores:scores,yes:yes,total:total,pct:pct,grade:grade,notes:notes,
     itemLabels:[].concat.apply([],_beCats().map(function(c){return c.items;}))
   };
@@ -5150,12 +5163,19 @@ async function saveBranchEvalForm(){
   data.id=newId;
   if(!window._branchEvals)window._branchEvals=[];
   window._branchEvals.push(data);
+  // مدير الجودة: التقييم يُسجَّل كزيارة للفرع
+  if(isQualityUser()&&data.branchId){
+    var vd={empId:curUser.id,branchIdx:-1,branchId:data.branchId,time:data.shift,note:'تقييم الفرع: '+yes+'/'+total+' ('+grade+')'+(notes?' — '+notes:''),
+      date:evDate,weekKey:getWeekKeyForDate(evDate),createdAt:new Date().toISOString(),evalId:newId};
+    try{var vr=await fbAdd('visits2',vd);visitsList.push(Object.assign({id:vr&&vr.name?vr.name.split('/').pop():'v'+Date.now()},vd));}
+    catch(e){alert('تم حفظ التقييم لكن تعذّر تسجيل الزيارة: '+(e.message||''));}
+  }
   // ── حفظ PDF ──
   var pdfData=buildBranchEvalPDF(data);
   await savePDFRecord('branchEvalPDFs',pdfData);
   closeM();
   var body=document.getElementById('sup-mod-body');
-  if(body){if(isQualityUser())renderQBranchPage(body);else renderBranchEvalsList(body);}
+  if(body){if(isQualityUser()){if(window._beFromVisit)renderSupVisitsPage(body,window._supPeriodKey);else renderQBranchPage(body);}else renderBranchEvalsList(body);}
   alert('✓ تم الحفظ: '+window._beBranchName+'\n'+yes+'/'+total+' ('+grade+')');
 }
 
