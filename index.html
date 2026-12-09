@@ -506,6 +506,14 @@ window.addEventListener('unhandledrejection',function(ev){
   ['fok','save-rpt-btn'].forEach(function(id){var b=document.getElementById(id);if(b){b.disabled=false;if(/جاري/.test(b.textContent))b.textContent='إعادة المحاولة';}});
 });
 
+// حد Firebase المجاني يتجدد منتصف الليل بتوقيت المحيط الهادئ (أمريكا) — نعرضه بالتوقيت المحلي
+function _fbQuotaResetTxt(){
+  try{
+    var pt=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',timeZoneName:'short'}).format(new Date());
+    var off=/PDT/.test(pt)?7:8,d=new Date();d.setUTCHours(off,0,0,0);if(d<=new Date())d.setUTCDate(d.getUTCDate()+1);
+    return d.toLocaleTimeString('ar-SA',{hour:'numeric',minute:'2-digit'});
+  }catch(e){return '11 صباحاً';}
+}
 async function _fbFetch(url,opts){
   var delays=[1000,2500,5000,10000];
   for(var a=0;;a++){
@@ -514,6 +522,16 @@ async function _fbFetch(url,opts){
     if(r&&r.ok){
       if(a>0)fbToast('');
       var txt=await r.text();return txt?JSON.parse(txt):{};
+    }
+    // 429 «Quota exceeded» = انتهى حد القراءة اليومي المجاني في Firebase — لا فائدة من التكرار
+    if(r&&r.status===429){
+      var qd='';try{qd=await r.clone().text();}catch(_){}
+      if(/Quota exceeded/i.test(qd)&&a>=1){
+        var qm='انتهى حد الاستخدام اليومي المجاني في Firebase — يتجدد تلقائياً الساعة '+_fbQuotaResetTxt();
+        fbToast('⛔ '+qm,'err');
+        var qe=new Error(qm);qe.fb=true;qe.status=429;qe.quota=true;qe.detail=qd;
+        console.error('Firebase quota:',url);throw qe;
+      }
     }
     var retriable=!r||r.status===429||r.status>=500;
     if(retriable&&a<delays.length){
