@@ -970,6 +970,7 @@ function renderSupHome(){
   if(customFormsFor(emp).length)h+='<div class="mcard" onclick="supModById(\'forms\')"><div class="mico">📝</div><div class="mname">النماذج</div></div>';
   h+='<div class="mcard" onclick="supModById(\'leaves\')">'+
     '<div class="mico">🌴</div><div class="mname">الإجازات</div></div>';
+  h+='<div class="mcard" data-sec="visit_notes" onclick="supModById(\'visit_notes\')"><div class="mico">📝</div><div class="mname">ملاحظات الزيارات</div></div>';
   // تقييمي تم حذفه — التقييم الشهري الآن موحد في monthly_review
   h+='</div>';
   body.innerHTML=h;
@@ -2387,6 +2388,7 @@ function onSupModClick(id,name,ico){
   else if(id==='visits'){initSupVisits(body);}
   else if(id==='daily'){initSupDailyMod(body);}
   else if(id==='leaves'){renderSupLeavesList(body);}
+  else if(id==='visit_notes'){initSupVisitNotes(body);setTimeout(function(){markSeen('visit_notes');},500);}
   else if(id==='employees'){renderSupEmployees(body);}
   else if(id==='emp_rating'){initSupEvals(body);}
   else if(id==='branch_rate'){initBranchEvals(body);}
@@ -6765,7 +6767,7 @@ async function initSupNotesPage(){
   }catch(e){body.innerHTML='<div class="empty-st">تعذّر التحميل — '+esc(e.message||'')+'</div>';return;}
   renderSupNotes();
 }
-function _avShift(d){var m=_avMonth();m.m+=d;if(m.m<1){m.m=12;m.y--;}if(m.m>12){m.m=1;m.y++;}renderSupNotes();}
+function _avShift(d){var m=_avMonth();m.m+=d;if(m.m<1){m.m=12;m.y--;}if(m.m>12){m.m=1;m.y++;}if(curRole==='supervisor')renderSupVisitNotes();else renderSupNotes();}
 function renderSupNotes(){
   var body=document.getElementById('supnotes-body');if(!body)return;
   var ym=_avYM(),m=_avMonth();
@@ -6791,7 +6793,7 @@ function renderSupNotes(){
   list.forEach(function(v){h+=_avCard(v);});
   body.innerHTML=h;
 }
-function _avCard(v){
+function _avCard(v,ro){
   var h='<div style="background:#fff;border-radius:13px;border:1.5px solid '+(v.deduct?'#FCA5A5':'#E5E5EA')+';padding:12px;margin-bottom:10px;">';
   h+='<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">';
   h+='<div><div style="font-size:14px;font-weight:700;">🏪 '+esc(v.branchName||'')+'</div>';
@@ -6802,6 +6804,10 @@ function _avCard(v){
   var fails=(v.checklist||[]).filter(function(c){return c.ok===false;});
   if(fails.length)h+='<div style="font-size:11px;color:#DC2626;margin-top:7px;line-height:1.7;">✗ '+fails.map(function(c){return esc(c.item);}).join(' · ')+'</div>';
   h+='<div id="avph-'+v.id+'" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">'+(v.photoCount?'<button onclick="_avShowPhotos(\''+v.id+'\')" style="padding:6px 11px;background:#EFF6FF;color:#2563EB;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">📷 عرض الصور ('+v.photoCount+')</button>':'')+'</div>';
+  if(ro){
+    h+='<div style="margin-top:10px;padding:8px;border-radius:9px;text-align:center;font-size:12px;font-weight:800;'+(v.deduct?'background:#DC2626;color:#fff;">خصم −'+BONUS_NOTE_DEDUCT+' ريال من البونص':'background:#F0FDF4;color:#16A34A;">بدون خصم')+'</div></div>';
+    return h;
+  }
   h+='<div style="display:flex;gap:6px;margin-top:10px;border-top:1px solid #F2F2F7;padding-top:9px;">';
   h+='<button onclick="_avToggleDeduct(\''+v.id+'\')" style="flex:1;padding:9px;border:none;border-radius:9px;font-size:12px;font-weight:800;cursor:pointer;'+(v.deduct?'background:#DC2626;color:#fff;">✓ الخصم مطبّق (−'+BONUS_NOTE_DEDUCT+' ريال) — إلغاء':'background:#F2F2F7;color:#636366;">تطبيق الخصم (−'+BONUS_NOTE_DEDUCT+' ريال)')+'</button>';
   h+='<button onclick="_avDelete(\''+v.id+'\')" style="padding:9px 12px;background:#FEF2F2;color:#DC2626;border:none;border-radius:9px;font-size:12px;cursor:pointer;">🗑</button>';
@@ -6821,6 +6827,31 @@ async function _avShowPhotos(id){
   }catch(e){box.innerHTML='<span style="font-size:11px;color:#DC2626;">تعذّر تحميل الصور</span>';}
 }
 function _avViewImg(src){showM('<img src="'+src+'" style="width:100%;border-radius:10px;"/><button class="fcancel" style="width:100%;margin-top:10px;" onclick="closeM()">إغلاق</button>');}
+
+// ── عرض المشرف: زيارات فروعه فقط (قراءة فقط) ──
+async function initSupVisitNotes(body){
+  body=body||document.getElementById('sup-mod-body');if(!body)return;
+  body.innerHTML='<div class="load-st">جاري التحميل...</div>';
+  try{_avList=await fbGet('adminVisits',{fresh:true})||[];}catch(e){body.innerHTML='<div class="empty-st">تعذّر التحميل — '+esc(e.message||'')+'</div>';return;}
+  renderSupVisitNotes();
+}
+function renderSupVisitNotes(){
+  var body=document.getElementById('sup-mod-body');if(!body||!curUser)return;
+  var ym=_avYM(),m=_avMonth();
+  var list=_avList.filter(function(v){return v.supId===curUser.id&&(v.date||'').slice(0,7)===ym;});
+  list.sort(function(a,b){return (b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||'');});
+  var ded=list.filter(function(v){return v.deduct;}).length;
+  var h='<div style="display:flex;align-items:center;justify-content:space-between;background:#fff;border-radius:11px;padding:8px 10px;margin-bottom:12px;">'+
+    '<button onclick="_avShift(-1)" style="border:none;background:#F2F2F7;border-radius:8px;padding:6px 12px;font-size:14px;cursor:pointer;">→</button>'+
+    '<b style="font-size:14px;">'+_AV_MN[m.m-1]+' '+m.y+'</b>'+
+    '<button onclick="_avShift(1)" style="border:none;background:#F2F2F7;border-radius:8px;padding:6px 12px;font-size:14px;cursor:pointer;">←</button></div>';
+  h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">'+
+    '<div style="background:#fff;border-radius:11px;padding:10px;text-align:center;"><div style="font-size:20px;font-weight:800;color:#5046E5;">'+list.length+'</div><div style="font-size:11px;color:#636366;">زيارة</div></div>'+
+    '<div style="background:#fff;border-radius:11px;padding:10px;text-align:center;"><div style="font-size:20px;font-weight:800;color:'+(ded?'#DC2626':'#16A34A')+';">'+(ded?'−'+(ded*BONUS_NOTE_DEDUCT)+' ريال':'0')+'</div><div style="font-size:11px;color:#636366;">خصم من البونص'+(ded?' ('+ded+' ملاحظة)':'')+'</div></div></div>';
+  if(!list.length)h+='<div class="empty-st"><div style="font-size:36px;">📝</div><div>لا توجد زيارات على فروعك هذا الشهر</div></div>';
+  list.forEach(function(v){h+=_avCard(v,true);});
+  body.innerHTML=h;
+}
 
 // ── نموذج الزيارة ──
 function openAdminVisitForm(){
@@ -9099,6 +9130,11 @@ async function loadBadges(){
       return (x.createdAt||x.savedAt||x.date||'')>lastTs;
     }).length:myItems.length;
   });
+  // زيارات المدير الجديدة على فروع المشرف (ملاحظات الزيارات)
+  try{
+    var av=await fbGet('adminVisits'),lv=(_lastSeen.visit_notes&&_lastSeen.visit_notes.ts)||'';
+    _badges.visit_notes=(av||[]).filter(function(v){return v.supId===uid2&&(v.createdAt||'')>lv;}).length;
+  }catch(e){console.warn('visit notes badge',e);}
   renderBadges();
 }
 
@@ -9111,7 +9147,7 @@ function _paintReqCard(){
 function renderBadges(){
   try{renderCmtBanner();}catch(e){}
   setTimeout(_paintReqCard,0);
-  ['tasks','whatsapp','issues','licenses','requests'].forEach(function(sec){
+  ['tasks','whatsapp','issues','licenses','requests','visit_notes'].forEach(function(sec){
     var cnt=_badges[sec]||0;
     if(!cnt&&sec==='requests')cnt=window._reqUnseenCnt||0; // طلبات وصلت ولم يُكتب عليها «تم الاطلاع»
     document.querySelectorAll('.mcard[data-sec="'+sec+'"]').forEach(function(card){
@@ -9700,7 +9736,7 @@ function renderQualityHome(body,emp){
   cards.forEach(function(c){h+='<div class="mcard"'+(c[0]==='requests'||c[0]==='licenses'?' data-sec="'+c[0]+'"':'')+' onclick="supModById(\''+c[0]+'\')"><div class="mico">'+c[1]+'</div><div class="mname">'+c[2]+'</div></div>';});
   body.innerHTML=h+'</div>';
 }
-var EXTRA_MOD_NAMES={q_emp:['تقييم الموظفين — الجودة','🔍'],q_branch:['تقييم الفروع — الجودة','🏪'],forms:['النماذج','📝']};
+var EXTRA_MOD_NAMES={q_emp:['تقييم الموظفين — الجودة','🔍'],q_branch:['تقييم الفروع — الجودة','🏪'],forms:['النماذج','📝'],visit_notes:['ملاحظات الزيارات','📝']};
 // أقسام النقاط حسب نوع المشرف + النماذج المضافة
 function pointSections(emp){
   var base=supType(emp)==='quality'?[
