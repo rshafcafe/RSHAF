@@ -563,10 +563,49 @@ async function _fbList(col){
   }
   return all.map(_fbDoc);
 }
-async function _fbQueryDated(col){
-  var body={structuredQuery:{from:[{collectionId:col}],where:{fieldFilter:{field:{fieldPath:'date'},op:'GREATER_THAN_OR_EQUAL',value:{stringValue:_fbSince()}}}}};
+async function _fbRunDated(col,since){
+  var body={structuredQuery:{from:[{collectionId:col}],where:{fieldFilter:{field:{fieldPath:'date'},op:'GREATER_THAN_OR_EQUAL',value:{stringValue:since}}}}};
   var res=await _fbFetch(FB+':runQuery?key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  return (res||[]).filter(function(x){return x&&x.document;}).map(function(x){return _fbDoc(x.document);});
+  return (res||[]).filter(function(x){return x&&x.document;}).map(function(x){return x.document;});
+}
+// ── تقليل القراءات: الأشهر القديمة تُحفظ في الجهاز (IndexedDB) وتُحدَّث مرة واحدة يومياً،
+// وكل تحميل يقرأ من Firebase الشهر الحالي والسابق فقط
+var _idbP=null;
+function _idb(){
+  if(_idbP)return _idbP;
+  _idbP=new Promise(function(res){
+    try{
+      var rq=indexedDB.open('rshaf-cache',1);
+      rq.onupgradeneeded=function(){rq.result.createObjectStore('kv');};
+      rq.onsuccess=function(){res(rq.result);};
+      rq.onerror=function(){res(null);};
+      rq.onblocked=function(){res(null);};
+    }catch(e){res(null);}
+  });
+  return _idbP;
+}
+async function _idbGet(k){var db=await _idb();if(!db)return null;return new Promise(function(res){try{var r=db.transaction('kv').objectStore('kv').get(k);r.onsuccess=function(){res(r.result||null);};r.onerror=function(){res(null);};}catch(e){res(null);}});}
+async function _idbSet(k,v){var db=await _idb();if(!db)return;return new Promise(function(res){try{var tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(v,k);tx.oncomplete=function(){res();};tx.onerror=function(){res();};}catch(e){res();}});}
+async function _idbDel(k){var db=await _idb();if(!db)return;return new Promise(function(res){try{var tx=db.transaction('kv','readwrite');tx.objectStore('kv').delete(k);tx.oncomplete=function(){res();};tx.onerror=function(){res();};}catch(e){res();}});}
+function _fbRecentSince(){var n=new Date();return fmtDate(new Date(n.getFullYear(),n.getMonth()-1,1));}
+function _rawDate(d){return d&&d.fields&&d.fields.date&&d.fields.date.stringValue||'';}
+function _fbCacheKey(col){return 'dated|'+FB+'|'+col;}
+async function _fbQueryDated(col){
+  var since=_fbSince(),recent=_fbRecentSince(),day=fmtDate(new Date()),key=_fbCacheKey(col);
+  var c=null;try{c=await _idbGet(key);}catch(e){}
+  if(c&&c.day===day&&c.since===since&&c.recent===recent&&Array.isArray(c.old)){
+    var fresh=await _fbRunDated(col,recent);
+    return c.old.concat(fresh).map(_fbDoc);
+  }
+  var all=await _fbRunDated(col,since);
+  try{await _idbSet(key,{day:day,since:since,recent:recent,old:all.filter(function(d){var x=_rawDate(d);return x&&x<recent;})});}catch(e){}
+  return all.map(_fbDoc);
+}
+// أي تعديل على شهر قديم: نُسقط نسخة الجهاز ليُعاد جلبها كاملة في التحميل القادم
+function _fbTouchDated(col,date){
+  if(!FB_DATED[col])return;
+  if(date&&date>=_fbRecentSince())return;
+  _idbDel(_fbCacheKey(col));
 }
 // fbGet(col) — يعيد نسخة من القائمة (الكائنات نفسها مشتركة مع الكاش). {fresh:true} لتجاوز الكاش.
 async function fbGet(col,opt){
@@ -582,12 +621,14 @@ async function fbGet(col,opt){
 function fbInvalidate(col){if(col)delete _fbCache[col];else _fbCache={};}
 function _fbCacheDocs(col){var c=_fbCache[col];return c&&c.docs?c.docs:null;}
 async function fbAdd(col,data){
+  _fbTouchDated(col,data&&data.date);
   var r=await _fbFetch(FB+'/'+col+'?key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF(data)})});
   var docs=_fbCacheDocs(col);
   if(docs&&r&&r.name)docs.push(_fbDoc({name:r.name,fields:toF(data),createTime:r.createTime}));
   return r;
 }
 async function fbUp(col,id,data){
+  if(FB_DATED[col]){var _o=(_fbCacheDocs(col)||[]).find(function(d){return d.id===id;});_fbTouchDated(col,(_o&&_o.date)||'');if(data&&data.date)_fbTouchDated(col,data.date);}
   // updateMask لتحديث الحقول المرسلة فقط بدون حذف الباقي
   var fs=toF(data);
   var keys=Object.keys(fs);
@@ -603,6 +644,7 @@ async function fbUp(col,id,data){
   return r;
 }
 async function fbDel(col,id){
+  if(FB_DATED[col]){var _o=(_fbCacheDocs(col)||[]).find(function(d){return d.id===id;});_fbTouchDated(col,(_o&&_o.date)||'');}
   await _fbFetch(FB+'/'+col+'/'+id+'?key='+KEY,{method:'DELETE'});
   var c=_fbCache[col];if(c&&c.docs)c.docs=c.docs.filter(function(d){return d.id!==id;});
 }
