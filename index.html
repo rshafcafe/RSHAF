@@ -415,6 +415,23 @@ function upd(){
 }
 function add(k){if(p.length<10){p+=k;upd();}document.getElementById('lerr').textContent='';document.getElementById('pdisp').classList.remove('err');}
 function del(){p=p.slice(0,-1);upd();document.getElementById('lerr').textContent='';document.getElementById('pdisp').classList.remove('err');}
+// إدخال كلمة السر من لوحة المفاتيح (أرقام إنجليزية أو عربية، Backspace للمسح، Enter للدخول)
+function _loginOn(){var l=document.getElementById('pg-login');return l&&l.classList.contains('on');}
+function _toDigit(k){var i='٠١٢٣٤٥٦٧٨٩'.indexOf(k);if(i<0)i='۰۱۲۳۴۵۶۷۸۹'.indexOf(k);return i>=0?String(i):(/^[0-9]$/.test(k)?k:'');}
+document.addEventListener('keydown',function(e){
+  if(!_loginOn()||e.ctrlKey||e.metaKey||e.altKey)return;
+  var d=_toDigit(e.key);
+  if(d){e.preventDefault();add(d);}
+  else if(e.key==='Backspace'){e.preventDefault();del();}
+  else if(e.key==='Escape'||e.key==='Delete'){e.preventDefault();p='';upd();}
+  else if(e.key==='Enter'){e.preventDefault();if(p.length===10)doLogin();}
+});
+document.addEventListener('paste',function(e){
+  if(!_loginOn())return;
+  var t=(e.clipboardData||window.clipboardData).getData('text')||'';
+  var ds=t.split('').map(_toDigit).join('');
+  if(ds){e.preventDefault();p='';for(var i=0;i<ds.length&&i<10;i++)add(ds[i]);}
+});
 
 
 
