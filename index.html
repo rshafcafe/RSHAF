@@ -5511,6 +5511,7 @@ function _renderTaskCard(t,isAdmin){
   h+='<span style="font-size:10px;background:'+(daysLeft<0&&t.status==='pending'?'#FEE2E2':'#F2F2F7')+';color:'+(daysLeft<0&&t.status==='pending'?'#DC2626':'#636366')+';padding:2px 7px;border-radius:5px;">'+daysLeftLabel+'</span>';
   h+='</div>';
   if(t.hasFile)h+='<button onclick="openTaskFile(\''+t.id+'\')" style="margin-top:7px;padding:6px 11px;background:#EFF6FF;color:#2563EB;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">📎 فتح المستند'+(t.fileName?' — '+esc(t.fileName):'')+'</button>';
+  h+=_taskAttHtml(t);
   if(t.completedNote)h+='<div style="font-size:11px;color:#5046E5;margin-top:5px;">📝 '+t.completedNote+'</div>';
   h+='</div>';
   h+='<div style="text-align:center;flex-shrink:0;">';
@@ -5523,6 +5524,7 @@ function _renderTaskCard(t,isAdmin){
     h+='<button onclick="changeTaskStatus(\''+t.id+'\',\'done\')" style="flex:1;padding:7px;background:'+(t.status==='done'?'#DCFCE7':'#F2F2F7')+';color:'+(t.status==='done'?'#16A34A':'#636366')+';border:none;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;">✓ تم</button>';
     h+='<button onclick="changeTaskStatus(\''+t.id+'\',\'not_done\')" style="flex:1;padding:7px;background:'+(t.status==='not_done'?'#F3F4F6':'#F2F2F7')+';color:'+(t.status==='not_done'?'#6B7280':'#636366')+';border:none;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;">✗ لم ينفذ</button>';
     h+='<button onclick="changeTaskStatus(\''+t.id+'\',\'late\')" style="flex:1;padding:7px;background:'+(t.status==='late'?'#FEE2E2':'#F2F2F7')+';color:'+(t.status==='late'?'#DC2626':'#636366')+';border:none;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;">⚠ تأخير</button>';
+    h+='<button onclick="openTaskAttachModal(\''+t.id+'\')" title="إضافة مرفقات أو روابط" style="padding:7px 10px;background:#EFF6FF;color:#2563EB;border:none;border-radius:7px;font-size:11px;cursor:pointer;">📎</button>';
     h+='<button onclick="deleteTask(\''+t.id+'\')" style="padding:7px 10px;background:#FEF2F2;color:#DC2626;border:none;border-radius:7px;font-size:11px;cursor:pointer;">🗑</button>';
     h+='</div>';
   } else {
@@ -5535,6 +5537,100 @@ function _renderTaskCard(t,isAdmin){
   return h;
 }
 
+// ── مرفقات المهام: ملفات/صور (كل ملف مستند مستقل في taskFiles) + روابط ──
+var _tAtt=[];
+function _taskAttachFormHtml(){
+  return '<label class="flbl">المرفقات (صور أو ملفات — اختياري)</label>'+
+    '<label style="display:block;padding:10px;border:1.5px dashed #A5B4FC;border-radius:10px;text-align:center;font-size:12px;color:#5046E5;font-weight:700;cursor:pointer;margin-bottom:6px;">📎 اختر صور أو ملفات'+
+    '<input type="file" multiple accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv" style="display:none;" onchange="_taskPickFiles(this)"/></label>'+
+    '<div id="t-att-list" style="margin-bottom:8px;"></div>'+
+    '<label class="flbl">روابط (اختياري — كل رابط في سطر)</label>'+
+    '<textarea class="finp" id="t-links" rows="2" style="resize:none;height:52px;direction:ltr;text-align:left;" placeholder="https://..."></textarea>';
+}
+function _taskAttListRender(){
+  var el=document.getElementById('t-att-list');if(!el)return;
+  el.innerHTML=_tAtt.map(function(f,i){
+    return '<div style="display:flex;align-items:center;gap:8px;background:#F2F2F7;border-radius:8px;padding:6px 9px;margin-bottom:5px;font-size:11px;">'+
+      (/^image\//.test(f.type)?'<img src="'+f.data+'" style="width:34px;height:34px;object-fit:cover;border-radius:6px;"/>':'<span style="font-size:18px;">📄</span>')+
+      '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+esc(f.name)+'</span>'+
+      '<button onclick="_tAtt.splice('+i+',1);_taskAttListRender()" style="border:none;background:#FEE2E2;color:#DC2626;border-radius:6px;padding:3px 8px;cursor:pointer;">✕</button></div>';
+  }).join('');
+}
+function _fileToDataUrl(f){return new Promise(function(res,rej){var fr=new FileReader();fr.onload=function(){res(fr.result);};fr.onerror=function(){rej(new Error('تعذّر قراءة الملف'));};fr.readAsDataURL(f);});}
+async function _taskPickFiles(input){
+  var files=[].slice.call(input.files||[]);
+  for(var i=0;i<files.length;i++){
+    var f=files[i];
+    try{
+      var type=f.type||'application/octet-stream',data;
+      if(/^image\//.test(type)&&!/svg/.test(type)){data=await _reqCompress(f);type='image/jpeg';}
+      else{
+        if(f.size>700*1024)throw new Error('«'+f.name+'» أكبر من 700 كيلوبايت — صغّره أو أرسله كصورة/رابط');
+        data=await _fileToDataUrl(f);
+        if(!/^data:[^;]+;base64,/.test(data))data='data:'+type+';base64,'+(data.split(',')[1]||'');
+      }
+      _tAtt.push({name:f.name,type:type,data:data});
+    }catch(e){alert(e.message);}
+  }
+  input.value='';_taskAttListRender();
+}
+function _taskParseLinks(txt){
+  return String(txt||'').split(/[\n\s]+/).map(function(x){return x.trim();}).filter(Boolean).map(function(u){
+    if(!/^https?:\/\//i.test(u))u='https://'+u;return u;
+  }).filter(function(u){try{new URL(u);return true;}catch(e){return false;}});
+}
+async function _taskUploadAtt(taskId){
+  var out=[];
+  for(var i=0;i<_tAtt.length;i++){
+    var f=_tAtt[i];
+    var r=await fbAdd('taskFiles',{taskId:taskId,name:f.name,type:f.type,data:f.data,at:new Date().toISOString()});
+    out.push({fid:r&&r.name?r.name.split('/').pop():'',name:f.name,type:f.type});
+  }
+  _tAtt=[];
+  return out.filter(function(x){return x.fid;});
+}
+function _taskAttHtml(t){
+  var h='',items=[];
+  (Array.isArray(t.attachments)?t.attachments:[]).forEach(function(a){
+    items.push('<button onclick="openTaskFileDoc(\''+esc(a.fid)+'\',\''+esc(a.name)+'\')" style="padding:5px 10px;background:#EFF6FF;color:#2563EB;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+(/^image\//.test(a.type||'')?'🖼️ ':'📄 ')+esc(a.name||'مرفق')+'</button>');
+  });
+  (Array.isArray(t.links)?t.links:[]).forEach(function(u){
+    var host='';try{host=new URL(u).hostname.replace(/^www\./,'');}catch(e){host=u;}
+    items.push('<a href="'+esc(u)+'" target="_blank" rel="noopener" style="padding:5px 10px;background:#ECFDF5;color:#047857;border-radius:7px;font-size:11px;font-weight:700;text-decoration:none;">🔗 '+esc(host)+'</a>');
+  });
+  if(items.length)h='<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;">'+items.join('')+'</div>';
+  return h;
+}
+async function openTaskFileDoc(fid,name){
+  var w=window.open('','_blank');
+  try{
+    var d=_fbDoc(await _fbFetch(FB+'/taskFiles/'+encodeURIComponent(fid)+'?key='+KEY));
+    var m=/^data:([^;]+);base64,(.*)$/.exec(d.data||'');if(!m)throw new Error('المرفق غير موجود');
+    var bin=atob(m[2]),arr=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+    var url=URL.createObjectURL(new Blob([arr],{type:m[1]}));
+    if(/^image\/|pdf|text\//.test(m[1])){if(w)w.location.href=url;else window.location.href=url;}
+    else{if(w)w.close();var a=document.createElement('a');a.href=url;a.download=name||d.name||'file';document.body.appendChild(a);a.click();a.remove();}
+  }catch(e){if(w)w.close();alert('تعذّر فتح المرفق — '+(e.message||''));}
+}
+// إضافة مرفقات/روابط لمهمة موجودة (الأدمن)
+function openTaskAttachModal(taskId){
+  var t=_tasks.find(function(x){return x.id===taskId;});if(!t)return;
+  _tAtt=[];window._tAttTask=taskId;
+  showM('<div class="shtitle">📎 مرفقات — '+esc(t.title)+'</div>'+_taskAttachFormHtml()+
+    '<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button><button class="fok" id="fok" onclick="saveTaskAttach()">حفظ</button></div>');
+}
+async function saveTaskAttach(){
+  var t=_tasks.find(function(x){return x.id===window._tAttTask;});if(!t)return;
+  var links=_taskParseLinks((document.getElementById('t-links')||{}).value);
+  if(!_tAtt.length&&!links.length){alert('أضف ملفاً أو رابطاً');return;}
+  var btn=document.getElementById('fok');btn.disabled=true;btn.textContent='جاري الرفع...';
+  try{
+    var att=await _taskUploadAtt(t.id);
+    var upd={attachments:(Array.isArray(t.attachments)?t.attachments:[]).concat(att),links:(Array.isArray(t.links)?t.links:[]).concat(links)};
+    await fbUp('tasks',t.id,upd);Object.assign(t,upd);
+  }catch(e){alert('تعذّر الحفظ — '+(e.message||''));btn.disabled=false;btn.textContent='حفظ';return;}
+  closeM();var body=document.getElementById('tasks-body');if(body)renderTasksAdmin(body);
+}
 // ── إضافة مهمة (صالح) ──
 function openAddTaskModal(){
   var empOpts=emps.map(function(e){return'<option value="'+e.id+'">'+e.name+'</option>';}).join('');
@@ -5546,8 +5642,10 @@ function openAddTaskModal(){
   html+='<div><label class="flbl">المدة (أيام) *</label><input class="finp" id="t-days" type="number" min="1" max="90" value="7"/></div>';
   html+='<div><label class="flbl">قيمة الخصم (اختياري)</label><input class="finp" id="t-imp" type="number" min="0" max="100" placeholder="0 = بدون خصم"/></div>';
   html+='</div>';
+  html+=_taskAttachFormHtml();
   html+='<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button>';
   html+='<button class="fok" id="fok" onclick="saveNewTask()">إضافة</button></div>';
+  _tAtt=[];
   showM(html);
 }
 
@@ -5561,9 +5659,10 @@ async function saveNewTask(){
   var importance=impVal===''?0:Math.max(0,parseInt(impVal)||0);
   if(!empId){alert('اختر المشرف');return;}
   if(!title){alert('العنوان مطلوب');return;}
+  var links=_taskParseLinks((document.getElementById('t-links')||{}).value);
   var btn=document.getElementById('fok');if(btn){btn.disabled=true;btn.textContent='جاري...';}
   var data={
-    empId:empId,title:title,description:desc,
+    empId:empId,title:title,description:desc,links:links,
     deadlineDays:days,importance:importance,
     status:'pending',
     createdAt:new Date().toISOString(),
@@ -5574,6 +5673,11 @@ async function saveNewTask(){
   var newId=res&&res.name?res.name.split('/').pop():'t'+Date.now();
   data.id=newId;
   _tasks.push(data);
+  if(_tAtt.length&&res&&res.name){
+    if(btn)btn.textContent='جاري رفع المرفقات...';
+    try{var att=await _taskUploadAtt(newId);if(att.length){await fbUp('tasks',newId,{attachments:att});data.attachments=att;}}
+    catch(e){alert('تمت إضافة المهمة لكن تعذّر رفع بعض المرفقات — '+(e.message||'')+'\nتقدر تضيفها من زر 📎 في المهمة');}
+  }
   closeM();
   renderTasksAdmin(document.getElementById('tasks-body'));
 }
@@ -5593,7 +5697,9 @@ async function changeTaskStatus(taskId,newStatus){
 
 async function deleteTask(taskId){
   if(!confirm('حذف هذه المهمة؟'))return;
+  var _dt=_tasks.find(function(x){return x.id===taskId;});
   await fbDel('tasks',taskId);
+  ((_dt&&_dt.attachments)||[]).forEach(function(a){if(a&&a.fid)fbDel('taskFiles',a.fid).catch(function(){});});
   _tasks=_tasks.filter(function(t){return t.id!==taskId;});
   renderTasksAdmin(document.getElementById('tasks-body'));
 }
