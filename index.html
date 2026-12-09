@@ -5076,14 +5076,28 @@ async function loadTasks(){
 }
 
 // ── تحديث حالات المتأخرة تلقائياً ──
+// موعد المهمة = وقت وضعها + (عدد الأيام × 24 ساعة) بالضبط
+function _taskDue(t){
+  var c=Date.parse(t.createdAt||'');
+  if(isNaN(c))c=Date.parse((t.date||bizDate())+'T00:00:00');
+  var days=parseInt(t.deadlineDays)||7;
+  var due=c+days*864e5;
+  return{created:c,due:due,left:due-Date.now(),days:days};
+}
+function _taskLeftTxt(ms){
+  var late=ms<0,a=Math.ceil(Math.abs(ms)/6e4)*6e4,d=Math.floor(a/864e5),h=Math.floor((a%864e5)/36e5),m=Math.max(1,Math.floor((a%36e5)/6e4));
+  var hs=function(x){return x===1?'ساعة':x===2?'ساعتين':x+' ساعة';};
+  var t=d?(d===1?'يوم':d===2?'يومين':d+' أيام')+(h?' و'+hs(h):''):h?hs(h):m+' دقيقة';
+  return late?'متأخر '+t:'متبقي '+t;
+}
+function _taskDueTxt(due){
+  var d=new Date(due);
+  return d.toLocaleDateString('ar-SA',{weekday:'long',day:'numeric',month:'numeric'})+' '+d.toLocaleTimeString('ar-SA',{hour:'numeric',minute:'2-digit'});
+}
 function autoUpdateTaskStatus(tasks){
-  var now=new Date(); now.setHours(0,0,0,0);
   return tasks.map(function(t){
     if(t.status==='done'||t.status==='not_done')return t;
-    var created=new Date(t.createdAt||t.date||'');
-    var deadline=parseInt(t.deadlineDays)||7;
-    var daysElapsed=Math.floor((now-created)/(1000*60*60*24));
-    if(daysElapsed>deadline&&t.status!=='late'){
+    if(_taskDue(t).left<0&&t.status!=='late'){
       return Object.assign({},t,{status:'late'});
     }
     return t;
@@ -5173,12 +5187,9 @@ function _renderTaskCard(t,isAdmin){
   var importanceColor=imp>=10?'#DC2626':imp>=5?'#D97706':'#8E8E93';
   var sc=statusColors[t.status]||'#D97706';
   var sl=statusLabels[t.status]||'معلق';
-  var now=new Date(); now.setHours(0,0,0,0);
-  var created=new Date(t.createdAt||t.date||'');
-  var deadline=parseInt(t.deadlineDays)||7;
-  var daysElapsed=Math.floor((now-created)/(1000*60*60*24));
-  var daysLeft=deadline-daysElapsed;
-  var daysLeftLabel=t.status==='done'?'منجزة':daysLeft>0?'متبقي '+daysLeft+' يوم':daysLeft===0?'آخر يوم':'متأخر '+(Math.abs(daysLeft))+' يوم';
+  var _td=_taskDue(t);
+  var daysLeft=_td.left<0?-1:_td.left<864e5?0:1;
+  var daysLeftLabel=t.status==='done'?'منجزة':t.status==='not_done'?'لم ينفذ':_taskLeftTxt(_td.left)+' · ينتهي '+_taskDueTxt(_td.due);
 
   var h='<div style="background:#fff;border-radius:12px;border:1.5px solid '+(t.status==='late'?'#FEE2E2':t.status==='done'?'#DCFCE7':'#E5E5EA')+';padding:12px;margin-bottom:9px;">';
   h+='<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">';
