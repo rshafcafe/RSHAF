@@ -740,7 +740,7 @@ async function loadAll(){
     fbGet('customEvals')
   ]);
   emps=results[0];
-  subs=results[1];
+  subs=_activeSubs(results[1]);
   visitsList=results[2];
   visitsLoaded=true;
   window._dailyTasks=results[9]||[];_tasks=window._dailyTasks;
@@ -1178,6 +1178,7 @@ function isOnLeave(sub,ds){
   return subLeaves(sub).some(function(x){return d>=x.start&&d<=x.end;});
 }
 function leaveOverlapsRange(sub,from,to){
+  if(sub&&sub.finalExitDate&&sub.finalExitDate<=to)return true; // خروج نهائي خلال الفترة → غير مطلوب تقييمه
   return subLeaves(sub).some(function(x){return x.start<=to&&x.end>=from;});
 }
 function leaveTxt(sub){
@@ -1214,6 +1215,13 @@ function _isOpsMgr(e){
   return (e.branches||[]).some(function(b){return b&&_isOvCopy(b,e);});
 }
 function _opsMgrName(){var o=emps.find(_isOpsMgr);return o?o.name:'مدير التشغيل';}
+// ── الخروج النهائي: بعد تاريخه يُخفى الموظف من القوائم والتقييمات (يُحفظ في _exitedSubs) ──
+var _exitedSubs=[];
+function _activeSubs(list){
+  var t=bizDate(),act=[],ex=[];
+  (list||[]).forEach(function(s){(s&&s.finalExitDate&&s.finalExitDate<=t?ex:act).push(s);});
+  _exitedSubs=ex;return act;
+}
 function _lvDays(s,e){return Math.round((_ymd(e)-_ymd(s))/864e5)+1;}
 function _lvRange(s,e){return '<span dir="ltr">'+s+'</span> ← <span dir="ltr">'+e+'</span> · '+_lvDays(s,e)+' يوم';}
 function _lvSubName(id){var s=subs.find(function(x){return x.id===id;});return s?s.name:'';}
@@ -1227,7 +1235,7 @@ function _lvConflicts(subId,s,e){
   return out;
 }
 function _lvPendingOverlaps(reqId,s,e){
-  return _lvReqs.filter(function(r){return r.status==='pending'&&r.id!==reqId&&r.start<=e&&r.end>=s;});
+  return _lvReqs.filter(function(r){return r.status==='pending'&&r.type!=='final_exit'&&r.id!==reqId&&r.start<=e&&r.end>=s;});
 }
 // كل الإجازات الحالية والقادمة (محجوزة)
 function _lvBooked(){
@@ -1250,12 +1258,13 @@ function _lvCard(r,mode){
   var h='<div style="background:#fff;border:1.5px solid #E5E5EA;border-radius:12px;padding:11px;margin-bottom:9px;">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><b style="font-size:14px;">👤 '+esc(r.subName||_lvSubName(r.subId))+'</b>'+
     '<span style="font-size:10px;font-weight:700;color:'+st[1]+';background:'+st[2]+';padding:2px 8px;border-radius:6px;white-space:nowrap;">'+st[0]+'</span></div>'+
-    '<div style="font-size:12px;color:#1C1C1E;margin-top:5px;">📅 '+_lvRange(r.start,r.end)+'</div>'+
+    (r.type==='final_exit'?'<div style="font-size:12px;color:#B91C1C;font-weight:700;margin-top:5px;">🚪 خروج نهائي — بتاريخ <span dir="ltr">'+r.start+'</span></div>':'<div style="font-size:12px;color:#1C1C1E;margin-top:5px;">📅 '+_lvRange(r.start,r.end)+'</div>')+
     '<div style="font-size:10px;color:#8E8E93;margin-top:3px;">المشرف: '+esc(r.supName||_empName(r.supId))+' · رفعها '+esc(r.requestedByName||'')+' · '+String(r.createdAt||'').slice(0,10)+'</div>'+
     (r.note?'<div style="font-size:11px;color:#3A3A3C;margin-top:5px;background:#F2F2F7;border-radius:7px;padding:5px 8px;">'+esc(r.note)+'</div>':'')+
     (r.status==='rejected'&&r.decisionNote?'<div style="font-size:11px;color:#B91C1C;margin-top:5px;">سبب الرفض: '+esc(r.decisionNote)+'</div>':'');
   if(r.status==='pending'){
-    var c=_lvConflicts(r.subId,r.start,r.end),po=_lvPendingOverlaps(r.id,r.start,r.end);
+    var isEx=r.type==='final_exit';
+    var c=isEx?[]:_lvConflicts(r.subId,r.start,r.end),po=isEx?[]:_lvPendingOverlaps(r.id,r.start,r.end);
     if(c.length)h+='<div style="font-size:11px;color:#B91C1C;background:#FEE2E2;border-radius:7px;padding:6px 8px;margin-top:6px;">⛔ تتداخل مع إجازة معتمدة: '+c.map(function(x){return esc(x.name)+' ('+x.start+' ← '+x.end+')';}).join('، ')+'</div>';
     if(po.length)h+='<div style="font-size:11px;color:#92400E;background:#FEF3C7;border-radius:7px;padding:6px 8px;margin-top:6px;">⚠️ طلبات أخرى بانتظار الاعتماد في نفس الفترة: '+po.map(function(x){return esc(x.subName);}).join('، ')+' — اعتماد واحد منها يمنع البقية</div>';
     if(mode==='admin')h+='<div style="display:flex;gap:8px;margin-top:9px;">'+
@@ -1279,7 +1288,9 @@ async function renderLvOps(body){
   var mine=_lvReqs.filter(function(r){return r.requestedBy===curUser.id;});
   var h='<div class="greet"><div class="gname">🌴 إجازات الموظفين</div><div class="gsub">ترفع الطلب لأي موظف في كل الفروع، والإدارة تعتمده</div></div>'+
     '<button onclick="openLvForm()" style="width:100%;padding:12px;background:#5046E5;color:#fff;border:none;border-radius:11px;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:14px;">+ طلب إجازة لموظف</button>'+
+    '<button onclick="openExitForm()" style="width:100%;padding:11px;background:#FEE2E2;color:#B91C1C;border:none;border-radius:11px;font-size:13px;font-weight:700;cursor:pointer;margin-top:-6px;margin-bottom:14px;">🚪 خروج نهائي لموظف</button>'+
     '<div class="sechd">الفترات المحجوزة (لا يُطلب فيها لموظف آخر)</div>'+_lvBookedHtml()+
+    '<div class="sechd">🚪 الخروج النهائي</div>'+_lvExitsHtml(false)+
     '<div class="sechd">طلباتي</div>'+(mine.length?mine.map(function(r){return _lvCard(r,'ops');}).join(''):'<div style="font-size:12px;color:#8E8E93;">لا توجد طلبات</div>');
   body.innerHTML=h;
   setTimeout(function(){markSeen('leaves');},400);
@@ -1309,7 +1320,7 @@ function _lvCheck(){
     var c=_lvConflicts(sid,s,e);
     if(c.length)bad='⛔ الفترة محجوزة بإجازة معتمدة: '+c.map(function(x){return esc(x.name)+' ('+x.start+' ← '+x.end+')';}).join('، ');
     else{var po=_lvPendingOverlaps('',s,e).filter(function(r){return r.subId!==sid;});if(po.length)warn='⚠️ يوجد طلب آخر بانتظار الاعتماد في نفس الفترة ('+po.map(function(r){return esc(r.subName);}).join('، ')+')، المعتمد أولاً يحجز الفترة';}
-    if(!bad&&sid&&_lvReqs.some(function(r){return r.subId===sid&&r.status==='pending'&&r.start<=e&&r.end>=s;}))bad='يوجد طلب لنفس الموظف بانتظار الاعتماد في هذه الفترة';
+    if(!bad&&sid&&_lvReqs.some(function(r){return r.subId===sid&&r.status==='pending'&&r.type!=='final_exit'&&r.start<=e&&r.end>=s;}))bad='يوجد طلب لنفس الموظف بانتظار الاعتماد في هذه الفترة';
   }
   m.innerHTML=bad?'<div style="color:#B91C1C;background:#FEE2E2;padding:7px 9px;border-radius:8px;">'+bad+'</div>':
     warn?'<div style="color:#92400E;background:#FEF3C7;padding:7px 9px;border-radius:8px;">'+warn+'</div>':
@@ -1337,6 +1348,65 @@ async function lvCancelReq(id){
   renderLvOps();
 }
 
+// ── الخروج النهائي ──
+function openExitForm(){
+  var pendEx={};_lvReqs.forEach(function(r){if(r.type==='final_exit'&&r.status==='pending')pendEx[r.subId]=1;});
+  var list=subs.filter(function(s){return !s.isLabEmp&&!s.finalExitDate&&!pendEx[s.id];}).slice().sort(function(a,b){return (a.name||'').localeCompare(b.name||'','ar');});
+  var groups={};list.forEach(function(s){var k=_empName(s.supervisorId);(groups[k]=groups[k]||[]).push(s);});
+  var opts='<option value="">— اختر الموظف —</option>'+Object.keys(groups).map(function(g){
+    return '<optgroup label="'+esc(g)+'">'+groups[g].map(function(s){return '<option value="'+s.id+'">'+esc(s.name)+'</option>';}).join('')+'</optgroup>';
+  }).join('');
+  showM('<div class="shtitle">🚪 خروج نهائي</div>'+
+    '<div style="font-size:11px;color:#636366;margin-bottom:10px;line-height:1.7;">بعد اعتماد الإدارة، يُخفى الموظف من القوائم والتقييمات ابتداءً من تاريخ الخروج.</div>'+
+    '<label class="flbl">الموظف</label><select class="finp" id="ex-sub">'+opts+'</select>'+
+    '<label class="flbl">تاريخ الخروج النهائي</label><input class="finp" id="ex-date" type="date" value="'+bizDate()+'"/>'+
+    '<label class="flbl">ملاحظة (اختياري)</label><input class="finp" id="ex-note" placeholder="السبب / ملاحظة"/>'+
+    '<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button><button class="fok" id="fok" onclick="saveExitReq()" style="background:#DC2626;">إرسال للاعتماد</button></div>');
+}
+async function saveExitReq(){
+  var sid=document.getElementById('ex-sub').value,d=document.getElementById('ex-date').value,note=(document.getElementById('ex-note').value||'').trim();
+  if(!sid){alert('اختر الموظف');return;}
+  if(!d){alert('حدد تاريخ الخروج');return;}
+  var sub=subs.find(function(x){return x.id===sid;})||{};
+  if(!confirm('طلب خروج نهائي لـ '+sub.name+' بتاريخ '+d+'؟'))return;
+  var ok=document.getElementById('fok');ok.disabled=true;
+  var r={type:'final_exit',subId:sid,subName:sub.name||'',supId:sub.supervisorId||'',supName:_empName(sub.supervisorId),start:d,end:d,note:note,
+    status:'pending',requestedBy:curUser?curUser.id:'admin',requestedByName:curUser?curUser.name:'الإدارة',createdAt:new Date().toISOString()};
+  try{await fbAdd('leaveRequests',r);}catch(err){alert('تعذر الإرسال: '+(err.message||''));ok.disabled=false;return;}
+  closeM();alert('✓ تم إرسال طلب الخروج النهائي للاعتماد');
+  renderLvOps();
+}
+async function lvApproveExit(r){
+  var sub=subs.find(function(x){return x.id===r.subId;});
+  if(!sub){alert('الموظف غير موجود');return;}
+  if(!confirm('اعتماد الخروج النهائي لـ '+r.subName+' بتاريخ '+r.start+'؟\nبعد هذا التاريخ يُخفى من القوائم والتقييمات.'))return;
+  try{
+    var su={finalExitDate:r.start,finalExitAt:new Date().toISOString(),finalExitNote:r.note||''};
+    await fbUp('subEmployees',sub.id,su);Object.assign(sub,su);
+    var upd={status:'approved',decidedAt:new Date().toISOString()};
+    await fbUp('leaveRequests',r.id,upd);Object.assign(r,upd);
+  }catch(e){alert('تعذر الاعتماد: '+(e.message||''));return;}
+  subs=_activeSubs(subs.concat(_exitedSubs));
+  _lvAdminBadge(true);renderLeavesAdmin();
+}
+function _lvExitsHtml(admin){
+  var all=subs.concat(_exitedSubs).filter(function(s){return s.finalExitDate;}).sort(function(a,b){return a.finalExitDate<b.finalExitDate?1:-1;});
+  if(!all.length)return '<div style="font-size:12px;color:#8E8E93;padding:10px;background:#fff;border-radius:10px;">لا يوجد موظفون بخروج نهائي</div>';
+  var t=bizDate();
+  return all.map(function(s){
+    var done=s.finalExitDate<=t;
+    return '<div style="background:#fff;border:1.5px solid '+(done?'#E5E5EA':'#FCA5A5')+';border-radius:10px;padding:9px 11px;margin-bottom:7px;display:flex;align-items:center;gap:8px;">'+
+      '<div style="flex:1;"><b style="font-size:13px;">🚪 '+esc(s.name)+'</b><div style="font-size:11px;color:#636366;margin-top:3px;">'+(done?'خرج بتاريخ ':'يخرج بتاريخ ')+'<span dir="ltr">'+s.finalExitDate+'</span> · المشرف: '+esc(_empName(s.supervisorId))+(s.finalExitNote?' · '+esc(s.finalExitNote):'')+'</div></div>'+
+      (admin?'<button onclick="lvUndoExit(\''+s.id+'\')" style="padding:6px 10px;background:#F2F2F7;color:#636366;border:none;border-radius:8px;font-size:11px;cursor:pointer;">إلغاء الخروج</button>':'')+'</div>';
+  }).join('');
+}
+async function lvUndoExit(id){
+  var s=subs.concat(_exitedSubs).find(function(x){return x.id===id;});if(!s)return;
+  if(!confirm('إلغاء الخروج النهائي لـ '+s.name+' وإرجاعه للقوائم؟'))return;
+  try{var su={finalExitDate:'',finalExitAt:'',finalExitNote:''};await fbUp('subEmployees',id,su);Object.assign(s,su);}catch(e){alert('تعذر: '+(e.message||''));return;}
+  subs=_activeSubs(subs.concat(_exitedSubs));renderLeavesAdmin();
+}
+
 // ── شاشة الإدارة ──
 async function initLeavesAdmin(){
   go('pg-leaves');
@@ -1349,16 +1419,18 @@ function renderLeavesAdmin(){
   var body=document.getElementById('leaves-body');if(!body)return;
   var pend=_lvReqs.filter(function(r){return r.status==='pending';}).sort(function(a,b){return a.start<b.start?-1:1;});
   var done=_lvReqs.filter(function(r){return r.status!=='pending';});
-  var tabs=[['pending','بانتظار الاعتماد ('+pend.length+')'],['booked','المحجوزة'],['history','السجل']];
+  var tabs=[['pending','بانتظار الاعتماد ('+pend.length+')'],['booked','المحجوزة'],['exits','🚪 الخروج النهائي'],['history','السجل']];
   var h='<div style="font-size:11px;color:#636366;margin-bottom:10px;line-height:1.7;">يرفع '+esc(_opsMgrName())+' (مدير التشغيل) الإجازات، وعند اعتمادك تُسجَّل للموظف، ولا يمكن اعتماد إجازة لموظف آخر تتداخل مع فترة معتمدة.</div>'+
     '<div style="display:flex;gap:6px;margin-bottom:12px;">'+tabs.map(function(t){var on=_lvTab===t[0];return '<button onclick="_lvTab=\''+t[0]+'\';renderLeavesAdmin()" style="flex:1;padding:8px 4px;border-radius:9px;border:none;font-size:12px;font-weight:700;cursor:pointer;background:'+(on?'#5046E5':'#F2F2F7')+';color:'+(on?'#fff':'#3A3A3C')+';">'+t[1]+'</button>';}).join('')+'</div>';
   if(_lvTab==='pending')h+=pend.length?pend.map(function(r){return _lvCard(r,'admin');}).join(''):'<div class="empty-st"><div style="font-size:36px;">🌴</div><div style="font-size:13px;margin-top:8px;">لا توجد طلبات بانتظار الاعتماد</div></div>';
   else if(_lvTab==='booked')h+=_lvBookedHtml();
+  else if(_lvTab==='exits')h+=_lvExitsHtml(true);
   else h+=done.length?done.map(function(r){return _lvCard(r,'admin');}).join(''):'<div style="font-size:12px;color:#8E8E93;">لا يوجد سجل</div>';
   body.innerHTML=h;
 }
 async function lvApprove(id){
   var r=_lvReqs.find(function(x){return x.id===id;});if(!r)return;
+  if(r.type==='final_exit')return lvApproveExit(r);
   var c=_lvConflicts(r.subId,r.start,r.end);
   if(c.length){alert('لا يمكن الاعتماد — الفترة محجوزة لـ '+c.map(function(x){return x.name;}).join('، '));return;}
   if(!subs.some(function(x){return x.id===r.subId;})){alert('الموظف غير موجود');return;}
@@ -2841,7 +2913,7 @@ function renderSupEmployees(body){
     var onLeave=isOnLeave(s);
     return '<div class="card"'+(subCertAlert(s)?' style="'+RED_BOX+'"':'')+'>'+
       '<div class="crow"><div class="av a1" style="font-size:18px;">👤</div>'+
-      '<div class="ci"><div class="cn">'+s.name+(onLeave?' <span class="leavebadge">🌴</span>':'')+'</div>'+
+      '<div class="ci"><div class="cn">'+s.name+(onLeave?' <span class="leavebadge">🌴</span>':'')+(s.finalExitDate?' <span style="font-size:10px;font-weight:700;background:#FEE2E2;color:#B91C1C;padding:2px 7px;border-radius:5px;">🚪 خروج نهائي '+s.finalExitDate+'</span>':'')+'</div>'+
       '<div class="cs">'+(s.role||'موظف فرعي')+(s.phone?' · '+s.phone:'')+'</div>'+
       (s.healthCertExpiry?'<div style="font-size:10px;color:#8E8E93;">شهادة: '+s.healthCertExpiry+' '+expBadge(s.healthCertExpiry)+'</div>':'')+
       (s.healthEduExpiry?'<div style="font-size:10px;color:#8E8E93;">تثقيف: '+s.healthEduExpiry+' '+expBadge(s.healthEduExpiry)+'</div>':'')+
@@ -3850,7 +3922,7 @@ async function initSupEvals(body){
   // Reload subs and evals fresh
   var res=await Promise.all([fbGet('empEvals'),fbGet('subEmployees')]);
   window._empEvals=res[0];
-  subs=res[1];
+  subs=_activeSubs(res[1]);
   var mySubs=subs.filter(function(s){return s.supervisorId===curUser.id&&!s.isLabEmp;});
   if(!mySubs.length){
     body.innerHTML='<div class="empty-st"><div style="font-size:40px;">👥</div><div style="font-size:13px;margin-top:10px;">لا يوجد موظفون فرعيون</div></div>';
@@ -4000,7 +4072,7 @@ async function initLabPage(){
   if(!body)return;
   body.innerHTML='<div class="load-st">جاري التحميل...</div>';
   var res=await Promise.all([fbGet('employees'),fbGet('subEmployees'),fbGet('branchEvals'),fbGet('empEvals'),fbGet('labSettings')]);
-  emps=res[0]; subs=res[1];
+  emps=res[0]; subs=_activeSubs(res[1]);
   window._branchEvals=res[2]; window._empEvals=res[3];
   var ls=res[4]||[];
   window._labSettings=ls.length?ls[0]:{evalCount:2,empEvalCount:1};
@@ -4178,7 +4250,7 @@ async function initSupLabPage(body){
   }
   body.innerHTML='<div class="load-st">جاري التحميل...</div>';
   var res=await Promise.all([fbGet('branchEvals'),fbGet('empEvals'),fbGet('subEmployees')]);
-  window._branchEvals=res[0]; window._empEvals=res[1]; subs=res[2];
+  window._branchEvals=res[0]; window._empEvals=res[1]; subs=_activeSubs(res[2]);
   renderSupLabPage(body);
 }
 
@@ -4377,7 +4449,7 @@ async function initAdminEmpRating(){
   body.innerHTML='<div class="load-st">جاري التحميل...</div>';
   var res=await Promise.all([fbGet('empEvals'),fbGet('subEmployees')]);
   window._empEvals=res[0];
-  subs=res[1];
+  subs=_activeSubs(res[1]);
   renderAdminEmpRating(body);
 }
 
@@ -6217,7 +6289,7 @@ async function initIssuesAdminPage(){
   body.innerHTML='<div class="load-st">جاري التحميل...</div>';
   await loadIssues();
   if(emps.length===0){var r=await fbGet('employees');emps=r;}
-  if(!subs.length){subs=await fbGet('subEmployees');}
+  if(!subs.length){subs=_activeSubs(await fbGet('subEmployees'));}
   renderIssuesAdminPage(body);
 }
 
@@ -8567,7 +8639,7 @@ async function runMonthlyArchive(month,year,logEl){
       fbGet('warehouseEvals'),fbGet('waRecords'),fbGet('empIssues'),
       fbGet('bonusData'),fbGet('dailyReports')
     ]);
-    emps=results[0];subs=results[1];visitsList=results[2];
+    emps=results[0];subs=_activeSubs(results[1]);visitsList=results[2];
     window._empEvals=results[3];window._branchEvals=results[4];
     window._housingEvals=results[5];window._warehouseEvals=results[6];
     _waRecords=results[7];_issues=results[8];
@@ -11042,7 +11114,7 @@ async function reqAutoRenewals(){
   if(_reqAutoDone)return;_reqAutoDone=true;
   try{
     var r=await Promise.all([fbGet('branchLicenses'),_reqLoad(true),emps.length?emps:fbGet('employees'),subs.length?subs:fbGet('subEmployees')]);
-    var docs=r[0];if(!emps.length)emps=r[2];if(!subs.length)subs=r[3];
+    var docs=r[0];if(!emps.length)emps=r[2];if(!subs.length)subs=_activeSubs(r[3]);
     var t=_reqLicType()||(_reqCfg&&_reqCfg.types&&_reqCfg.types[0]);if(!t)return;
     var items=[],seen={};
     emps.forEach(function(emp){
@@ -11119,7 +11191,7 @@ async function reqCertUploadedSave(){
 // يعيد معرّف المهمة، أو '' إن لم يكن للموظف مشرف
 async function _certCreateTask(r,note,file){
   var sb=(subs||[]).find(function(x){return x.id===r.certSubId;});
-  if(!sb&&!subs.length){subs=await fbGet('subEmployees');sb=subs.find(function(x){return x.id===r.certSubId;});}
+  if(!sb&&!subs.length){subs=_activeSubs(await fbGet('subEmployees'));sb=subs.find(function(x){return x.id===r.certSubId;});}
   var supId=sb&&sb.supervisorId;if(!supId)return '';
   var name=(sb&&sb.name)||r.certSubName||'';
   var lbl=r.certField==='healthEduExpiry'?'تثقيف صحي':'شهادة صحية';
