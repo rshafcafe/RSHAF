@@ -387,6 +387,26 @@ body{background:#F2F2F7;min-height:100vh;direction:rtl;}
 var PASS='1108362599';
 // ── Branch ID Helpers ──
 function genBranchId(){return 'br_'+Date.now()+'_'+Math.random().toString(36).slice(2,6);}
+// الفروع المزارة في يوم: فروع المشرف نفسه + فروع الجودة/مدير التشغيل (زيارات بمعرّف الفرع وbranchIdx = -1)
+function _visitedBranches(branches,dayVisits){
+  var out=[],used={},extra={};
+  (branches||[]).forEach(function(b,i){
+    var m=dayVisits.filter(function(v){return vMatchBranch(v,b&&b.branchId||'',i);});
+    if(m.length){out.push({b:b,i:i});m.forEach(function(v){used[v.id]=1;});}
+  });
+  dayVisits.forEach(function(v){
+    if(used[v.id]||!v.branchId||extra[v.branchId])return;extra[v.branchId]=1;
+    var en=_allBranchEntries().find(function(x){return x.b.branchId===v.branchId;});
+    out.push({b:en?en.b:{name:_branchNameById(v.branchId),branchId:v.branchId},i:-1});
+  });
+  return out;
+}
+// عدّ الزيارات حسب هدف كل دوام؛ إذا كان هدف أحد الدوامين صفراً (مثل الناصرية صباحاً) تُحسب زياراته على الدوام الآخر
+function _shiftCounted(mV,eV,tM,tE){
+  if(!tM&&tE)return{m:0,e:Math.min(mV+eV,tE)};
+  if(!tE&&tM)return{m:Math.min(mV+eV,tM),e:0};
+  return{m:Math.min(mV,tM),e:Math.min(eV,tE)};
+}
 function vMatchBranch(v,brId,idx){if(brId&&v.branchId)return v.branchId===brId;return parseInt(v.branchIdx)===parseInt(idx);}
 function eBranchMatch(e,brId,idx){if(_validId(brId)&&_validId(e.branchId))return e.branchId===brId;return parseInt(e.branchIdx)===parseInt(idx);}
 
@@ -2013,7 +2033,7 @@ function exportAdminReportByDate(empId,date){
   var branches=(emp?emp.branches||[]:[] ).filter(function(b){return b&&b.name;});
   var dayVisits=visitsList.filter(function(v){return v.empId===empId&&v.date===date;});
   var visitedIdxs={};dayVisits.forEach(function(v){visitedIdxs[parseInt(v.branchIdx)]=true;});
-  var visitedList=[];branches.forEach(function(b,i){if(visitedIdxs[i])visitedList.push({b:b,i:i});});
+  var visitedList=_visitedBranches(branches,dayVisits);
   window._rptVisited=visitedList;
   exportAdminReport();
 }
@@ -2218,12 +2238,12 @@ function ovBranchesSectionHtml(emp,wkSat,wkFri,isAdmin){
   ov.forEach(function(b){
     var bv=(visitsList||[]).filter(function(v){return v.empId===emp.id&&v.branchId===b.branchId&&v.date>=s&&v.date<=e;});
     var mV=bv.filter(function(v){return v.time==='morning';}).length,eV=bv.length-mV;
-    var tM=b.targetMorning,tE=b.targetEvening,t=Math.round((tM+tE)*Math.min(1,b._share)+1e-9),c=Math.min(Math.min(mV,tM)+Math.min(eV,tE),t);
+    var tM=b.targetMorning,tE=b.targetEvening,t=Math.round((tM+tE)*Math.min(1,b._share)+1e-9),_sc=_shiftCounted(mV,eV,tM,tE),c=Math.min(_sc.m+_sc.e,t);
     var full=t>0&&c>=t;
     h+='<div style="background:'+(c>0?'#F5FFF7':'#FAFAFF')+';border-radius:12px;border:1.5px dashed '+(full?'#34C759':c>0?'#FF9500':'#A5B4FC')+';padding:12px;cursor:pointer;" data-bid="'+b.branchId+'" data-empid="'+emp.id+'" data-bname="'+b.name+'" onclick="'+(isAdmin?'handleAdminOvBranchClick(this)':'handleOvBranchClick(this)')+'">'+
       '<div style="font-size:12px;font-weight:600;margin-bottom:2px;">'+b.name+'</div>'+
       '<div style="font-size:10px;color:#8E8E93;margin-bottom:3px;">الأساسي: '+_empName(b._primaryId)+'</div>'+
-      '<div style="display:flex;gap:4px;margin-bottom:3px;"><span style="font-size:10px;background:#FFFBEB;color:#92400E;padding:1px 5px;border-radius:4px;">☀️ '+Math.min(mV,tM)+'/'+tM+'</span><span style="font-size:10px;background:#EEF0FF;color:#3730A3;padding:1px 5px;border-radius:4px;">🌙 '+Math.min(eV,tE)+'/'+tE+'</span></div>'+
+      '<div style="display:flex;gap:4px;margin-bottom:3px;"><span style="font-size:10px;background:#FFFBEB;color:#92400E;padding:1px 5px;border-radius:4px;">☀️ '+_sc.m+'/'+tM+'</span><span style="font-size:10px;background:#EEF0FF;color:#3730A3;padding:1px 5px;border-radius:4px;">🌙 '+_sc.e+'/'+tE+'</span></div>'+
       '<div style="font-size:10px;font-weight:600;color:'+(full?'#34C759':'#636366')+';">'+(t?(full?'✓ مكتمل':c+'/'+t):'بدون هدف')+'</div></div>';
   });
   return h+'</div>';
@@ -2250,7 +2270,8 @@ function calcVisitsRange(emp,from,to,weekKey){
     var tMf=b.targetMorning||0,tEf=b.targetEvening||0,sh=Math.min(1,b._share);
     var mV=bv.filter(function(v){return v.time==='morning';}).length,eV=bv.filter(function(v){return v.time==='evening';}).length;
     var tb=(tMf+tEf)*sh;
-    var c=Math.min(Math.min(mV,tMf)+Math.min(eV,tEf),Math.ceil(tb-1e-9));
+    var _sc=_shiftCounted(mV,eV,tMf,tEf);
+    var c=Math.min(_sc.m+_sc.e,Math.ceil(tb-1e-9));
     target+=tb;counted+=c;dayBase+=tMf+tEf;
     rows.push({branch:b,tM:Math.round(tMf*sh),tE:Math.round(tEf*sh),mV:mV,eV:eV,counted:c,target:tb});
   });
@@ -2855,7 +2876,7 @@ async function loadAndRenderDaily(){
   var dayVisits=visitsList.filter(function(v){return v.empId===empId&&v.date===date;});
   if(!dayVisits.length){el.innerHTML='<div class="empty-st"><div style="font-size:36px;">📋</div><div style="font-size:13px;margin-top:10px;">لا توجد زيارات في هذا اليوم</div></div>';return;}
   var visitedIdxs={};dayVisits.forEach(function(v){visitedIdxs[parseInt(v.branchIdx)]=true;});
-  var visitedList=[];branches.forEach(function(b,i){if(visitedIdxs[i])visitedList.push({b:b,i:i});});
+  var visitedList=_visitedBranches(branches,dayVisits);
   var rptKey=empId+'_'+date+'_rpt';
   var existRpt=dailyReports[rptKey]||{};
   var h='<div class="sechd">الفروع المزارة ('+visitedList.length+')</div>';
@@ -2904,7 +2925,7 @@ async function loadSupDailyContent(){
   var dayVisits=visitsList.filter(function(v){return v.empId===emp.id&&v.date===date;});
   var visitedIdxs={};dayVisits.forEach(function(v){visitedIdxs[parseInt(v.branchIdx)]=true;});
   var visitedIdxs={};dayVisits.forEach(function(v){visitedIdxs[parseInt(v.branchIdx)]=true;});
-  var visitedList=[];branches.forEach(function(b,i){if(visitedIdxs[i])visitedList.push({b:b,i:i});});
+  var visitedList=_visitedBranches(branches,dayVisits);
   var rptKey=emp.id+'_'+date+'_rpt';var existRpt=dailyReports[rptKey]||{};
   var h=visitedList.length?'<div class="sechd">الفروع المزارة ('+visitedList.length+')</div>':'<div style="background:#FFFBEB;border-radius:10px;padding:10px;margin-bottom:10px;font-size:12px;color:#92400E;text-align:center;">لا توجد زيارات هذا اليوم — يمكنك كتابة ملاحظاتك</div>';
   visitedList.forEach(function(obj){
@@ -2992,7 +3013,7 @@ function exportSupReportByDate(empId,date){
   var branches=(emp.branches||[]).filter(function(b){return b&&b.name;});
   var dayVisits=visitsList.filter(function(v){return v.empId===empId&&v.date===date;});
   var visitedIdxs={};dayVisits.forEach(function(v){visitedIdxs[parseInt(v.branchIdx)]=true;});
-  var visitedList=[];branches.forEach(function(b,i){if(visitedIdxs[i])visitedList.push({b:b,i:i});});
+  var visitedList=_visitedBranches(branches,dayVisits);
   window._rptVisited=visitedList;
   exportSupReport();
 }
