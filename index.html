@@ -7278,22 +7278,48 @@ var _avList=[],_avPhotos=[],_avPhotoCache={},AV_MAX_PHOTOS=20;
 // بنود التشيك ليست غير المطابقة = قائمة معالجة عند المشرف: تمت المعالجة / لم تتم + ملاحظة (تُحفظ في fixes بمفتاح i+رقم البند)
 // كل سطر في ملاحظات الزيارة = نقطة تحتاج معالجة (مفتاحها n+رقم السطر)، وبنود التشيك ليست غير المطابقة (مفتاحها i+رقم البند)
 function _avNoteLines(note){return String(note||'').split(/\r?\n/).map(function(x){return x.replace(/^\s*([-•*–·]|\d+\s*[-.)\u066B]|[\u0660-\u0669]+\s*[-.)])\s*/,'').trim();}).filter(Boolean);}
+// الشفت من وقت الزيارة: صباحي من 2 الليل إلى 2 الظهر، ومسائي من 2 الظهر إلى 2 الليل
+function _avShiftOf(t){var h=parseInt(String(t||'').split(':')[0]);if(isNaN(h))return '';return (h>=2&&h<14)?'morning':'evening';}
+function _avShiftLbl(){var el=document.getElementById('av-shift-lbl'),t=(document.getElementById('av-time')||{}).value;if(!el)return;var sh=_avShiftOf(t);
+  el.innerHTML=sh==='morning'?'<span style="color:#D97706;">☀️ زيارة صباحية (2 الليل – 2 الظهر)</span>':sh==='evening'?'<span style="color:#4F46E5;">🌙 زيارة مسائية (2 الظهر – 2 الليل)</span>':'';}
+function _avVisitShift(v){
+  if(v.shift)return{sh:v.shift,t:v.time||''};
+  if(v.createdAt){var d=new Date(v.createdAt);if(!isNaN(d)){var t=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');return{sh:_avShiftOf(t),t:''};}}
+  return{sh:'',t:''};
+}
+function _avShiftBadge(v){var x=_avVisitShift(v);if(!x.sh)return '';
+  return ' · <span style="font-weight:700;color:'+(x.sh==='morning'?'#D97706':'#4F46E5')+';">'+(x.sh==='morning'?'☀️ صباحي':'🌙 مسائي')+(x.t?' '+x.t:'')+'</span>';}
+// تكرار النقطة في نفس الفرع: كم مرة ظهرت في زيارات الفرع حتى هذه الزيارة (بنفس النص)
+function _avNorm(t){return String(t||'').replace(/[\s\u0640.,،؛:!؟?()\-]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي');}
+function _avOrdinal(n){return ['','الأولى','الثانية','الثالثة','الرابعة','الخامسة','السادسة','السابعة','الثامنة','التاسعة','العاشرة'][n]||('رقم '+n);}
+function _avRepeatCount(v,item){
+  var key=_avNorm(item),me=(v.date||'')+'|'+(v.createdAt||'');
+  return _avList.filter(function(o){
+    if(o.branchId!==v.branchId)return false;
+    if(((o.date||'')+'|'+(o.createdAt||''))>me)return false;
+    return _avRawPoints(o).some(function(t){return _avNorm(t)===key;});
+  }).length;
+}
+function _avRawPoints(v){var a=_avNoteLines(v.note);(v.checklist||[]).forEach(function(c){if(c&&c.ok===false)a.push(c.item);});return a;}
 function _avFails(v){
   var o=[],fx=v.fixes||{};
   _avNoteLines(v.note).forEach(function(t,j){o.push({k:'n'+j,item:t,note:true,fx:fx['n'+j]||null});});
   (v.checklist||[]).forEach(function(c,i){if(c&&c.ok===false)o.push({k:'i'+i,item:c.item,cat:c.cat,fx:fx['i'+i]||null});});
+  o.forEach(function(f){f.rep=_avRepeatCount(v,f.item);});
   return o;
 }
 function _avPendingFixes(v){return _avFails(v).filter(function(f){return !f.fx||!f.fx.status;}).length;}
 function _avFixesHtml(v,ro){
   var fails=_avFails(v);if(!fails.length)return '';
-  var pend=fails.filter(function(f){return !f.fx||!f.fx.status;}).length;
+  var pend=fails.filter(function(f){return !f.fx||!f.fx.status;}).length,reps=fails.filter(function(f){return f.rep>1;}).length;
   var h='<div style="margin-top:9px;background:#FEF2F2;border-radius:10px;padding:9px 10px;">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><b style="font-size:12px;color:#B91C1C;">⚠️ نقاط تحتاج معالجة ('+fails.length+')</b>'+
-    '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:6px;'+(pend?'background:#FEE2E2;color:#DC2626;">بانتظار المعالجة: '+pend:'background:#DCFCE7;color:#16A34A;">تم الرد على الكل')+'</span></div>';
+    '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:6px;'+(pend?'background:#FEE2E2;color:#DC2626;">بانتظار المعالجة: '+pend:'background:#DCFCE7;color:#16A34A;">تم الرد على الكل')+'</span></div>'+
+    (reps?'<div style="background:#DC2626;color:#fff;border-radius:8px;padding:6px 9px;margin-bottom:7px;font-size:12px;font-weight:800;">🔁 '+reps+' نقطة متكررة من زيارات سابقة لنفس الفرع</div>':'');
   fails.forEach(function(f){
     var st=f.fx&&f.fx.status;
-    h+='<div style="background:#fff;border-radius:8px;padding:8px 9px;margin-bottom:6px;border:1px solid '+(st==='done'?'#BBF7D0':st==='not_done'?'#FDE68A':'#FECACA')+';">'+
+    h+='<div style="background:#fff;border-radius:8px;padding:8px 9px;margin-bottom:6px;border:'+(f.rep>1?'2px solid #DC2626':'1px solid '+(st==='done'?'#BBF7D0':st==='not_done'?'#FDE68A':'#FECACA'))+';">'+
+      (f.rep>1?'<div style="display:inline-block;background:#DC2626;color:#fff;font-size:11px;font-weight:800;padding:3px 9px;border-radius:6px;margin-bottom:5px;">🔁 تكرار — المرة '+_avOrdinal(f.rep)+'</div>':'')+
       '<div style="font-size:12px;font-weight:600;">'+(f.note?'📝 ':'✗ ')+esc(f.item)+'</div>';
     if(st)h+='<div style="font-size:11px;margin-top:4px;font-weight:700;color:'+(st==='done'?'#16A34A':'#D97706')+';">'+(st==='done'?'✓ تمت المعالجة':'⏳ لم تتم المعالجة')+
       (f.fx.at?' <span style="color:#8E8E93;font-weight:500;">· '+esc(String(f.fx.at).slice(0,10))+'</span>':'')+'</div>'+
@@ -7369,7 +7395,7 @@ function _avCard(v,ro){
   var h='<div style="background:#fff;border-radius:13px;border:1.5px solid '+(v.deduct?'#FCA5A5':'#E5E5EA')+';padding:12px;margin-bottom:10px;">';
   h+='<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">';
   h+='<div><div style="font-size:14px;font-weight:700;">🏪 '+esc(v.branchName||'')+'</div>';
-  h+='<div style="font-size:11px;color:#636366;margin-top:2px;">المشرف: '+esc(v.supName||'—')+' · '+esc(v.date||'')+'</div></div>';
+  h+='<div style="font-size:11px;color:#636366;margin-top:2px;">المشرف: '+esc(v.supName||'—')+' · '+esc(v.date||'')+_avShiftBadge(v)+'</div></div>';
   if(v.total)h+='<div style="font-size:13px;font-weight:800;padding:4px 9px;border-radius:8px;background:'+(v.score/v.total>=0.9?'#DCFCE7;color:#16A34A':v.score/v.total>=0.7?'#FEF3C7;color:#D97706':'#FEE2E2;color:#DC2626')+';">'+v.score+'/'+v.total+'</div>';
   h+='</div>';
   h+=_avFixesHtml(v,ro); // الملاحظات تظهر كنقاط تحتاج معالجة
@@ -7419,6 +7445,8 @@ function renderSupVisitNotes(){
     '<div style="background:#fff;border-radius:11px;padding:10px;text-align:center;"><div style="font-size:20px;font-weight:800;color:#5046E5;">'+list.length+'</div><div style="font-size:11px;color:#636366;">زيارة</div></div>'+
     '<div style="background:#fff;border-radius:11px;padding:10px;text-align:center;"><div style="font-size:20px;font-weight:800;color:'+(ded?'#DC2626':'#16A34A')+';">'+(ded?'−'+(ded*BONUS_NOTE_DEDUCT)+' ريال':'0')+'</div><div style="font-size:11px;color:#636366;">خصم من البونص'+(ded?' ('+ded+' ملاحظة)':'')+'</div></div></div>';
   var pendAll=_avList.filter(function(v){return v.supId===curUser.id;}).reduce(function(a,v){return a+_avPendingFixes(v);},0);
+  var repAll=list.reduce(function(a,v){return a+_avFails(v).filter(function(f){return f.rep>1&&(!f.fx||f.fx.status!=='done');}).length;},0);
+  if(repAll)h+='<div style="background:#7F1D1D;color:#fff;border-radius:11px;padding:10px 12px;margin-bottom:8px;font-size:13px;font-weight:800;text-align:center;">🔁 تنبيه: '+repAll+' ملاحظة تكررت في زيارة ثانية لنفس الفرع</div>';
   if(pendAll)h+='<div style="background:#DC2626;color:#fff;border-radius:11px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:700;text-align:center;">⚠️ عندك '+pendAll+' نقطة تحتاج معالجة بانتظار ردك (تمت المعالجة / لم تتم)</div>';
   if(!list.length)h+='<div class="empty-st"><div style="font-size:36px;">📝</div><div>لا توجد زيارات على فروعك هذا الشهر</div></div>';
   list.forEach(function(v){h+=_avCard(v,true);});
@@ -7432,7 +7460,11 @@ function openAdminVisitForm(){
   var h='<div class="shtitle">📝 زيارة جديدة — ملاحظات المشرف</div>';
   h+='<label class="flbl">الفرع *</label><select class="finp" id="av-br"><option value="">— اختر —</option>'+
     brs.map(function(x,i){return '<option value="'+i+'">'+esc(x.branch.name)+' — '+esc(x.emp.name)+'</option>';}).join('')+'</select>';
-  h+='<label class="flbl">التاريخ</label><input class="finp" id="av-date" type="date" value="'+bizDate()+'"/>';
+  var _nw=new Date(),_tm=String(_nw.getHours()).padStart(2,'0')+':'+String(_nw.getMinutes()).padStart(2,'0');
+  h+='<div class="fgrid"><div><label class="flbl">التاريخ</label><input class="finp" id="av-date" type="date" value="'+bizDate()+'"/></div>'+
+    '<div><label class="flbl">وقت الزيارة</label><input class="finp" id="av-time" type="time" value="'+_tm+'" oninput="_avShiftLbl()"/></div></div>'+
+    '<div id="av-shift-lbl" style="font-size:12px;font-weight:700;margin:-4px 0 10px;"></div>';
+  setTimeout(_avShiftLbl,0);
   // التشيك ليست (اختياري)
   h+='<button id="av-ck-btn" onclick="_avToggleChecklist()" style="width:100%;padding:10px;background:#EEF0FF;color:#5046E5;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;">☑️ إضافة تشيك ليست تقييم الفرع</button>';
   h+='<div id="av-ck" style="display:none;"></div>';
@@ -7475,16 +7507,17 @@ async function saveAdminVisit(){
   if(bi===''){alert('اختر الفرع');return;}
   var x=(window._avBranches||[])[parseInt(bi)];if(!x)return;
   var date=document.getElementById('av-date').value||bizDate();
+  var vtime=(document.getElementById('av-time')||{}).value||'',vshift=_avShiftOf(vtime);
   var note=(document.getElementById('av-note').value||'').trim();
   var deduct=document.getElementById('av-deduct').checked;
   var checklist=[],score=0,total=0;
   if(window._avCheck){
     (window._avItems||[]).forEach(function(it,i){var s=document.querySelector('input[name=avi_'+i+']:checked');if(s){checklist.push({cat:it.cat,item:it.item,ok:s.value==='1'});total++;if(s.value==='1')score++;}});
   }
-  if(!checklist.length&&!_avPhotos.length){alert('أضف تشيك ليست أو صوراً (واحد منهما على الأقل)');return;}
+  if(!checklist.length&&!_avPhotos.length&&!note){alert('أضف تشيك ليست أو صوراً أو ملاحظات (واحد منها على الأقل)');return;}
   var btn=document.getElementById('fok');btn.disabled=true;btn.textContent='جاري الحفظ...';
   try{
-    var v={date:date,branchId:x.bid||x.branch.name,branchName:x.branch.name,supId:x.emp.id,supName:x.emp.name,
+    var v={date:date,time:vtime,shift:vshift,branchId:x.bid||x.branch.name,branchName:x.branch.name,supId:x.emp.id,supName:x.emp.name,
       checklist:checklist,score:score,total:total,note:note,deduct:deduct,photoCount:_avPhotos.length,createdAt:new Date().toISOString()};
     var res=await fbAdd('adminVisits',v);
     v.id=res&&res.name?res.name.split('/').pop():'';
