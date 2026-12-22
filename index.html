@@ -7301,6 +7301,31 @@ function _avRepeatCount(v,item){
   }).length;
 }
 function _avRawPoints(v){var a=_avNoteLines(v.note);(v.checklist||[]).forEach(function(c){if(c&&c.ok===false)a.push(c.item);});return a;}
+// الزيارة السابقة لنفس الفرع: نقاطها تظهر بالأحمر في نموذج الزيارة الجديدة للتركيز عليها
+function _avLastVisit(bid){
+  var l=_avList.filter(function(o){return o.branchId===bid;});
+  l.sort(function(a,b){return ((b.date||'')+(b.createdAt||'')).localeCompare((a.date||'')+(a.createdAt||''));});
+  return l[0]||null;
+}
+function _avFxTxt(f){var st=f.fx&&f.fx.status;return st==='done'?'<span style="color:#16A34A;">✓ أفاد المشرف: تمت المعالجة</span>'+(f.fx.note?' — '+esc(f.fx.note):''):st==='not_done'?'<span style="color:#D97706;">⏳ أفاد المشرف: لم تتم</span>'+(f.fx.note?' — '+esc(f.fx.note):''):'<span>لم يرد المشرف</span>';}
+function _avMarkPrev(){
+  var sel=document.getElementById('av-br'),pv=document.getElementById('av-prev');if(!sel||!pv)return;
+  var x=(window._avBranches||[])[parseInt(sel.value)],last=x?_avLastVisit(x.bid||x.branch.name):null;
+  var fails=last?_avFails(last):[],byKey={},matched={};
+  fails.forEach(function(f){byKey[_avNorm(f.item)]=f;});
+  (window._avItems||[]).forEach(function(it,i){
+    var row=document.getElementById('avrow_'+i);if(!row)return;
+    var f=byKey[_avNorm(it.item)],t=row.querySelector('.avtxt'),p=row.querySelector('.avprev');
+    if(f){matched[f.k]=1;row.style.background='#FEF2F2';t.style.cssText='color:#DC2626;font-weight:800;';p.innerHTML='<div style="font-size:10px;color:#B91C1C;margin-top:2px;">⚠️ ملاحظة بالزيارة السابقة'+(f.rep>1?' (متكررة '+f.rep+' مرات)':'')+' · '+_avFxTxt(f)+'</div>';}
+    else{row.style.background='';t.style.cssText='';p.innerHTML='';}
+  });
+  if(!last||!fails.length){pv.innerHTML=last?'<div style="font-size:11px;color:#16A34A;background:#F0FDF4;border-radius:9px;padding:7px 10px;margin-bottom:10px;">✓ آخر زيارة لهذا الفرع ('+esc(last.date||'')+') بدون ملاحظات</div>':'';return;}
+  var h='<div style="background:#FEF2F2;border:1.5px solid #DC2626;border-radius:10px;padding:9px 10px;margin-bottom:10px;">'+
+    '<div style="font-size:12px;font-weight:800;color:#DC2626;margin-bottom:5px;">⚠️ ملاحظات آخر زيارة ('+esc(last.date||'')+') — ركّز عليها</div>';
+  fails.forEach(function(f){h+='<div style="font-size:12px;color:#DC2626;font-weight:700;padding:3px 0;border-top:1px dashed #FECACA;">'+(f.note?'📝 ':'✗ ')+esc(f.item)+(f.rep>1?' <span style="background:#DC2626;color:#fff;border-radius:5px;padding:0 5px;font-size:10px;">🔁 '+f.rep+'</span>':'')+
+    '<div style="font-size:10px;font-weight:500;color:#7F1D1D;">'+_avFxTxt(f)+'</div></div>';});
+  pv.innerHTML=h+'</div>';
+}
 function _avFails(v){
   var o=[],fx=v.fixes||{};
   _avNoteLines(v.note).forEach(function(t,j){o.push({k:'n'+j,item:t,note:true,fx:fx['n'+j]||null});});
@@ -7458,7 +7483,7 @@ function openAdminVisitForm(){
   _avPhotos=[];window._avPhotos=_avPhotos;window._avCheck=false;
   var brs=_bonusBranchList();
   var h='<div class="shtitle">📝 زيارة جديدة — ملاحظات المشرف</div>';
-  h+='<label class="flbl">الفرع *</label><select class="finp" id="av-br"><option value="">— اختر —</option>'+
+  h+='<label class="flbl">الفرع *</label><select class="finp" id="av-br" onchange="_avMarkPrev()"><option value="">— اختر —</option>'+
     brs.map(function(x,i){return '<option value="'+i+'">'+esc(x.branch.name)+' — '+esc(x.emp.name)+'</option>';}).join('')+'</select>';
   var _nw=new Date(),_tm=String(_nw.getHours()).padStart(2,'0')+':'+String(_nw.getMinutes()).padStart(2,'0');
   h+='<div class="fgrid"><div><label class="flbl">التاريخ</label><input class="finp" id="av-date" type="date" value="'+bizDate()+'"/></div>'+
@@ -7467,7 +7492,7 @@ function openAdminVisitForm(){
   setTimeout(_avShiftLbl,0);
   // التشيك ليست (اختياري)
   h+='<button id="av-ck-btn" onclick="_avToggleChecklist()" style="width:100%;padding:10px;background:#EEF0FF;color:#5046E5;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;">☑️ إضافة تشيك ليست تقييم الفرع</button>';
-  h+='<div id="av-ck" style="display:none;"></div>';
+  h+='<div id="av-prev"></div><div id="av-ck" style="display:none;"></div>';
   h+=_reqPhotoInput('_avPhotos','av-thumbs',AV_MAX_PHOTOS);
   h+='<label class="flbl">ملاحظات المشرف</label><textarea class="finp" id="av-note" rows="3" placeholder="كل سطر = نقطة يعالجها المشرف&#10;مثال:&#10;تنظيف الزجاج&#10;إصلاح إضاءة المدخل"></textarea><div style="font-size:10px;color:#8E8E93;margin:-6px 0 10px;">كل سطر يتحول لنقطة عند المشرف يرد عليها بـ«تمت المعالجة» أو «لم تتم» مع ملاحظة</div>';
   h+='<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 12px;background:#FEF2F2;border-radius:10px;margin-bottom:12px;cursor:pointer;">'+
@@ -7487,7 +7512,7 @@ function _avToggleChecklist(){
     h+='<div style="background:#F9F9FB;border-radius:10px;padding:10px;margin-bottom:10px;"><div style="font-size:12px;font-weight:700;color:#5046E5;margin-bottom:6px;">'+esc(cat.cat||'')+'</div>';
     cat.items.forEach(function(item){
       window._avItems.push({cat:cat.cat||'',item:item});
-      h+='<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid #F2F2F7;"><div style="font-size:12px;flex:1;">'+esc(item)+'</div>'+
+      h+='<div id="avrow_'+i+'" style="display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid #F2F2F7;"><div style="font-size:12px;flex:1;"><span class="avtxt">'+esc(item)+'</span><div class="avprev"></div></div>'+
         '<div style="display:flex;gap:10px;"><label style="display:flex;align-items:center;gap:2px;cursor:pointer;"><input type="radio" name="avi_'+i+'" value="1" onchange="_avScore()"/><span style="color:#16A34A;font-weight:700;">✓</span></label>'+
         '<label style="display:flex;align-items:center;gap:2px;cursor:pointer;"><input type="radio" name="avi_'+i+'" value="0" onchange="_avScore()"/><span style="color:#DC2626;font-weight:700;">✗</span></label></div></div>';
       i++;
@@ -7496,6 +7521,7 @@ function _avToggleChecklist(){
   });
   h+='<div id="av-score" style="text-align:center;font-size:16px;font-weight:800;color:#5046E5;margin-bottom:10px;">0/'+i+'</div>';
   box.innerHTML=h;box.style.display='block';btn.textContent='✕ إزالة التشيك ليست';
+  _avMarkPrev();
 }
 function _avScore(){
   var n=(window._avItems||[]).length,y=0,a=0;
