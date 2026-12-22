@@ -7276,33 +7276,40 @@ var _AV_MN=['يناير','فبراير','مارس','أبريل','مايو','يو
 // الخصم = ملاحظة على مشرف الفرع تُخصم 10 ريال من نصيبه في البونص (تُحفظ visitNotes في bonusData بمفتاح sup_<id>)
 var _avList=[],_avPhotos=[],_avPhotoCache={},AV_MAX_PHOTOS=20;
 // بنود التشيك ليست غير المطابقة = قائمة معالجة عند المشرف: تمت المعالجة / لم تتم + ملاحظة (تُحفظ في fixes بمفتاح i+رقم البند)
-function _avFails(v){var o=[];(v.checklist||[]).forEach(function(c,i){if(c&&c.ok===false)o.push({i:i,item:c.item,cat:c.cat,fx:(v.fixes||{})['i'+i]||null});});return o;}
+// كل سطر في ملاحظات الزيارة = نقطة تحتاج معالجة (مفتاحها n+رقم السطر)، وبنود التشيك ليست غير المطابقة (مفتاحها i+رقم البند)
+function _avNoteLines(note){return String(note||'').split(/\r?\n/).map(function(x){return x.replace(/^\s*([-•*–·]|\d+\s*[-.)\u066B]|[\u0660-\u0669]+\s*[-.)])\s*/,'').trim();}).filter(Boolean);}
+function _avFails(v){
+  var o=[],fx=v.fixes||{};
+  _avNoteLines(v.note).forEach(function(t,j){o.push({k:'n'+j,item:t,note:true,fx:fx['n'+j]||null});});
+  (v.checklist||[]).forEach(function(c,i){if(c&&c.ok===false)o.push({k:'i'+i,item:c.item,cat:c.cat,fx:fx['i'+i]||null});});
+  return o;
+}
 function _avPendingFixes(v){return _avFails(v).filter(function(f){return !f.fx||!f.fx.status;}).length;}
 function _avFixesHtml(v,ro){
   var fails=_avFails(v);if(!fails.length)return '';
   var pend=fails.filter(function(f){return !f.fx||!f.fx.status;}).length;
   var h='<div style="margin-top:9px;background:#FEF2F2;border-radius:10px;padding:9px 10px;">'+
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><b style="font-size:12px;color:#B91C1C;">✗ بنود غير مطابقة ('+fails.length+')</b>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><b style="font-size:12px;color:#B91C1C;">⚠️ نقاط تحتاج معالجة ('+fails.length+')</b>'+
     '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:6px;'+(pend?'background:#FEE2E2;color:#DC2626;">بانتظار المعالجة: '+pend:'background:#DCFCE7;color:#16A34A;">تم الرد على الكل')+'</span></div>';
   fails.forEach(function(f){
     var st=f.fx&&f.fx.status;
     h+='<div style="background:#fff;border-radius:8px;padding:8px 9px;margin-bottom:6px;border:1px solid '+(st==='done'?'#BBF7D0':st==='not_done'?'#FDE68A':'#FECACA')+';">'+
-      '<div style="font-size:12px;font-weight:600;">'+esc(f.item)+'</div>';
+      '<div style="font-size:12px;font-weight:600;">'+(f.note?'📝 ':'✗ ')+esc(f.item)+'</div>';
     if(st)h+='<div style="font-size:11px;margin-top:4px;font-weight:700;color:'+(st==='done'?'#16A34A':'#D97706')+';">'+(st==='done'?'✓ تمت المعالجة':'⏳ لم تتم المعالجة')+
       (f.fx.at?' <span style="color:#8E8E93;font-weight:500;">· '+esc(String(f.fx.at).slice(0,10))+'</span>':'')+'</div>'+
       (f.fx.note?'<div style="font-size:11px;color:#3A3A3C;margin-top:3px;white-space:pre-wrap;">📝 '+esc(f.fx.note)+'</div>':'');
     else if(!ro)h+='<div style="font-size:11px;color:#DC2626;margin-top:4px;">لم يرد المشرف بعد</div>';
     if(ro)h+='<div style="display:flex;gap:6px;margin-top:7px;">'+
-      '<button onclick="_avFixOpen(\''+v.id+'\','+f.i+',\'done\')" style="flex:1;padding:7px;border:none;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;'+(st==='done'?'background:#16A34A;color:#fff;':'background:#F0FDF4;color:#16A34A;')+'">✓ تمت المعالجة</button>'+
-      '<button onclick="_avFixOpen(\''+v.id+'\','+f.i+',\'not_done\')" style="flex:1;padding:7px;border:none;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;'+(st==='not_done'?'background:#D97706;color:#fff;':'background:#FFFBEB;color:#D97706;')+'">✗ لم تتم المعالجة</button></div>';
+      '<button onclick="_avFixOpen(\''+v.id+'\',\''+f.k+'\',\'done\')" style="flex:1;padding:7px;border:none;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;'+(st==='done'?'background:#16A34A;color:#fff;':'background:#F0FDF4;color:#16A34A;')+'">✓ تمت المعالجة</button>'+
+      '<button onclick="_avFixOpen(\''+v.id+'\',\''+f.k+'\',\'not_done\')" style="flex:1;padding:7px;border:none;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;'+(st==='not_done'?'background:#D97706;color:#fff;':'background:#FFFBEB;color:#D97706;')+'">✗ لم تتم المعالجة</button></div>';
     h+='</div>';
   });
   return h+'</div>';
 }
-function _avFixOpen(id,i,status){
+function _avFixOpen(id,k,status){
   var v=_avList.find(function(x){return x.id===id;});if(!v)return;
-  var c=(v.checklist||[])[i];if(!c)return;var fx=(v.fixes||{})['i'+i]||{};
-  window._avFix={id:id,i:i,status:status};
+  var c=_avFails(v).find(function(f){return f.k===k;});if(!c)return;var fx=c.fx||{};
+  window._avFix={id:id,k:k,status:status};
   showM('<div class="shtitle">'+(status==='done'?'✓ تمت المعالجة':'✗ لم تتم المعالجة')+'</div>'+
     '<div style="font-size:12px;background:#FEF2F2;border-radius:9px;padding:8px 10px;margin-bottom:10px;">'+esc(c.item)+'</div>'+
     '<label class="flbl">ملاحظتك <span style="color:#DC2626;">*</span></label>'+
@@ -7315,7 +7322,7 @@ async function _avFixSave(){
   if(!note){alert('اكتب ملاحظة');return;}
   var btn=document.getElementById('fok');btn.disabled=true;btn.textContent='جاري...';
   var fixes=Object.assign({},v.fixes||{});
-  fixes['i'+a.i]={status:a.status,note:note,at:new Date().toISOString(),by:curUser?curUser.name:''};
+  fixes[a.k]={status:a.status,note:note,at:new Date().toISOString(),by:curUser?curUser.name:''};
   try{await fbUp('adminVisits',v.id,{fixes:fixes,fixUpdatedAt:new Date().toISOString()});v.fixes=fixes;}
   catch(e){btn.disabled=false;btn.textContent='حفظ';alert('تعذّر الحفظ — '+(e.message||''));return;}
   closeM();renderSupVisitNotes();
@@ -7365,8 +7372,7 @@ function _avCard(v,ro){
   h+='<div style="font-size:11px;color:#636366;margin-top:2px;">المشرف: '+esc(v.supName||'—')+' · '+esc(v.date||'')+'</div></div>';
   if(v.total)h+='<div style="font-size:13px;font-weight:800;padding:4px 9px;border-radius:8px;background:'+(v.score/v.total>=0.9?'#DCFCE7;color:#16A34A':v.score/v.total>=0.7?'#FEF3C7;color:#D97706':'#FEE2E2;color:#DC2626')+';">'+v.score+'/'+v.total+'</div>';
   h+='</div>';
-  if(v.note)h+='<div style="font-size:12px;color:#3A3A3C;white-space:pre-wrap;margin-top:8px;background:#F9F9FB;border-radius:8px;padding:8px;">'+esc(v.note)+'</div>';
-  h+=_avFixesHtml(v,ro);
+  h+=_avFixesHtml(v,ro); // الملاحظات تظهر كنقاط تحتاج معالجة
   h+='<div id="avph-'+v.id+'" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">'+(v.photoCount?'<button onclick="_avShowPhotos(\''+v.id+'\')" style="padding:6px 11px;background:#EFF6FF;color:#2563EB;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">📷 عرض الصور ('+v.photoCount+')</button>':'')+'</div>';
   if(ro){
     h+='<div style="margin-top:10px;padding:8px;border-radius:9px;text-align:center;font-size:12px;font-weight:800;'+(v.deduct?'background:#DC2626;color:#fff;">خصم −'+BONUS_NOTE_DEDUCT+' ريال من البونص':'background:#F0FDF4;color:#16A34A;">بدون خصم')+'</div></div>';
@@ -7413,7 +7419,7 @@ function renderSupVisitNotes(){
     '<div style="background:#fff;border-radius:11px;padding:10px;text-align:center;"><div style="font-size:20px;font-weight:800;color:#5046E5;">'+list.length+'</div><div style="font-size:11px;color:#636366;">زيارة</div></div>'+
     '<div style="background:#fff;border-radius:11px;padding:10px;text-align:center;"><div style="font-size:20px;font-weight:800;color:'+(ded?'#DC2626':'#16A34A')+';">'+(ded?'−'+(ded*BONUS_NOTE_DEDUCT)+' ريال':'0')+'</div><div style="font-size:11px;color:#636366;">خصم من البونص'+(ded?' ('+ded+' ملاحظة)':'')+'</div></div></div>';
   var pendAll=_avList.filter(function(v){return v.supId===curUser.id;}).reduce(function(a,v){return a+_avPendingFixes(v);},0);
-  if(pendAll)h+='<div style="background:#DC2626;color:#fff;border-radius:11px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:700;text-align:center;">⚠️ عندك '+pendAll+' بند غير مطابق بانتظار ردك (تمت المعالجة / لم تتم)</div>';
+  if(pendAll)h+='<div style="background:#DC2626;color:#fff;border-radius:11px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:700;text-align:center;">⚠️ عندك '+pendAll+' نقطة تحتاج معالجة بانتظار ردك (تمت المعالجة / لم تتم)</div>';
   if(!list.length)h+='<div class="empty-st"><div style="font-size:36px;">📝</div><div>لا توجد زيارات على فروعك هذا الشهر</div></div>';
   list.forEach(function(v){h+=_avCard(v,true);});
   body.innerHTML=h;
@@ -7431,7 +7437,7 @@ function openAdminVisitForm(){
   h+='<button id="av-ck-btn" onclick="_avToggleChecklist()" style="width:100%;padding:10px;background:#EEF0FF;color:#5046E5;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;">☑️ إضافة تشيك ليست تقييم الفرع</button>';
   h+='<div id="av-ck" style="display:none;"></div>';
   h+=_reqPhotoInput('_avPhotos','av-thumbs',AV_MAX_PHOTOS);
-  h+='<label class="flbl">ملاحظات المشرف</label><textarea class="finp" id="av-note" rows="3" placeholder="الملاحظات على المشرف / الفرع..."></textarea>';
+  h+='<label class="flbl">ملاحظات المشرف</label><textarea class="finp" id="av-note" rows="3" placeholder="كل سطر = نقطة يعالجها المشرف&#10;مثال:&#10;تنظيف الزجاج&#10;إصلاح إضاءة المدخل"></textarea><div style="font-size:10px;color:#8E8E93;margin:-6px 0 10px;">كل سطر يتحول لنقطة عند المشرف يرد عليها بـ«تمت المعالجة» أو «لم تتم» مع ملاحظة</div>';
   h+='<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 12px;background:#FEF2F2;border-radius:10px;margin-bottom:12px;cursor:pointer;">'+
     '<span style="font-size:13px;font-weight:700;color:#DC2626;">تطبيق الخصم على المشرف (−'+BONUS_NOTE_DEDUCT+' ريال من البونص)</span>'+
     '<input type="checkbox" id="av-deduct" style="width:22px;height:22px;accent-color:#DC2626;"/></label>';
