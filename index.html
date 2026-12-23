@@ -11247,14 +11247,14 @@ async function reqAutoRenewals(){
 }
 // ══ الشهادات الصحية: «تم رفع الطلب» ← مهمة للمشرف مرفق فيها مستند أو رسالة رقم الطلب ══
 // المنفّذ يضغط «تم رفع الطلب» ويرفق مستنداً (صورة/PDF) أو يكتب رقم الطلب → يُغلق الطلب
-// وتُنشأ مهمة لمشرف الموظف «تجديد شهادة صحية — الاسم» مدتها 5 أيام وخصمها 5
+// وتُنشأ مهمة لمشرف الموظف «تجديد شهادة صحية — الاسم» مدتها 10 أيام وخصمها 5
 var _certUpFile=null;
 function reqCertUploaded(){
   var r=_reqList.find(function(x){return x.id===window._reqOpenId;});if(!r)return;
   _certUpFile=null;
   var h='<div class="shtitle">📤 تم رفع الطلب — #'+r.no+'</div>';
   h+='<div style="font-size:12px;color:#636366;text-align:center;margin-bottom:12px;">'+esc(r.title||'')+'</div>';
-  h+='<div style="font-size:12px;background:#F0FDFA;color:#0F766E;border-radius:9px;padding:9px 11px;margin-bottom:12px;line-height:1.7;">تُنشأ مهمة للمشرف <b>«تجديد شهادة صحية»</b> — المدة 5 أيام، الخصم 5، ويُغلق الطلب عندما يُتمّها ويدخل بيانات الشهادة الجديدة. أرفق المستند أو اكتب رقم الطلب (واحد منهما على الأقل).</div>';
+  h+='<div style="font-size:12px;background:#F0FDFA;color:#0F766E;border-radius:9px;padding:9px 11px;margin-bottom:12px;line-height:1.7;">تُنشأ مهمة للمشرف <b>«تجديد شهادة صحية»</b> — المدة 10 أيام، الخصم 5، ويُغلق الطلب عندما يُتمّها ويدخل بيانات الشهادة الجديدة. أرفق المستند أو اكتب رقم الطلب (واحد منهما على الأقل).</div>';
   h+='<label class="flbl">📎 المستند (صورة أو PDF)</label>';
   h+='<label style="display:flex;align-items:center;gap:8px;padding:12px;border:1.5px dashed #C7C7CC;border-radius:10px;cursor:pointer;margin-bottom:11px;font-size:13px;color:#636366;"><span style="font-size:20px;">📎</span><span id="cu-fname">اختر ملفاً</span>'+
     '<input type="file" accept="image/*,application/pdf" style="display:none;" onchange="_certPickFile(this)"/></label>';
@@ -11292,7 +11292,7 @@ async function reqCertUploadedSave(){
     var taskId=await _certCreateTask(r,note,_certUpFile);
     // الطلب يبقى مفتوحاً حتى يُتمّ المشرف المهمة ويدخل بيانات الشهادة الجديدة (بدون مشرف → يُغلق مباشرة)
     var upd={updatedAt:now,uploadedAt:now,uploadNote:note,uploadFile:_certUpFile?_certUpFile.name:'',taskId:taskId||'',
-      log:_reqLog(r,'تم رفع الطلب'+behalf,(note?note+'\n':'')+(_certUpFile?'📎 '+_certUpFile.name+'\n':'')+(taskId?'أُنشئت مهمة للمشرف: تجديد شهادة صحية (5 أيام، خصم 5) — يُغلق الطلب عند إتمامها':'⚠️ لم تُنشأ مهمة — الموظف بدون مشرف'))};
+      log:_reqLog(r,'تم رفع الطلب'+behalf,(note?note+'\n':'')+(_certUpFile?'📎 '+_certUpFile.name+'\n':'')+(taskId?'أُنشئت مهمة للمشرف: تجديد شهادة صحية (10 أيام، خصم 5) — يُغلق الطلب عند إتمامها':'⚠️ لم تُنشأ مهمة — الموظف بدون مشرف'))};
     if(!taskId){upd.status='closed';upd.doneAt=now;upd.closedAt=now;}
     if(!r.seenAt)upd.seenAt=now;if(!r.workAt)upd.workAt=now;
     await fbUp('requests',r.id,upd);
@@ -11311,7 +11311,7 @@ async function _certCreateTask(r,note,file){
   var id='reqtask_'+String(r.id).replace(/[^\w-]/g,'_');
   var data={empId:supId,title:'تجديد '+lbl+' — '+name,
     description:(note?'📨 '+note:'')+(file?(note?' · ':'')+'📎 مرفق مستند':'')+' · من الطلب #'+(r.no||''),
-    deadlineDays:5,importance:5,status:'pending',createdAt:new Date().toISOString(),date:bizDate(),createdBy:'system',
+    deadlineDays:10,importance:5,status:'pending',createdAt:new Date().toISOString(),date:bizDate(),createdBy:'system',
     reqId:r.id,reqNote:note||'',hasFile:!!file,fileName:file?file.name:'',certSubId:r.certSubId,certField:r.certField||'healthCertExpiry'};
   if(file){
     var fr=await fetch(FB+'/taskFiles?documentId='+encodeURIComponent(id)+'&key='+KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF({taskId:id,name:file.name,type:file.type,data:file.data,at:new Date().toISOString()})})});
