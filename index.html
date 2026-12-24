@@ -1044,7 +1044,9 @@ async function doMove(id){
     fromBranch:_sb.branchName||'',fromShift:_sb.shift||'',toBranch:bs?bs.branchName:'',toShift:bs?bs.shift:''};
   await fbAdd('subTransferLog',logRec);
   (window._subTransferLog=window._subTransferLog||[]).push(logRec);
-  closeM();renderSubs();if(curEmp)openDet(curEmp);
+  closeM();
+  if(curRole==='supervisor'){var _sb2=document.getElementById('sup-mod-body');if(_sb2)renderSupEmployees(_sb2);alert('✓ تم النقل');return;}
+  renderSubs();if(curEmp)openDet(curEmp);
 }
 
 // ── LEAVE ──
@@ -3041,8 +3043,10 @@ async function cancelLeaveAndRefresh(id){
 
 function renderSupEmployees(body){
   if(!curUser)return;
+  if(_isOpsMgr(curUser)&&window._supEmpAll)return renderOpsAllEmployees(body);
   var mySubs=subs.filter(function(s){return s.supervisorId===curUser.id;});
   var h='<div class="greet"><div class="gname">موظفوني الفرعيون</div><div class="gsub">'+mySubs.length+' موظف</div></div>';
+  if(_isOpsMgr(curUser))h+=_opsEmpTabs(false);
   if(_isOpsMgr(curUser))h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">'+ // مدير التشغيل: نقل الموظفين بين الفروع + التقرير الشهري
     '<button onclick="adminTransferSub()" style="padding:10px;background:#5046E5;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">↔ نقل موظف</button>'+
     '<button onclick="openSubBSReport()" style="padding:10px;background:#0F766E;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">🖨 تقرير PDF</button>'+
@@ -3269,6 +3273,41 @@ function printMonthlyReview(empId,monthStr){
 }
 
 
+// ── مدير التشغيل: كل موظفي الشركة (عدا المعمل) مع النقل بين كل الفروع ──
+function _opsEmpTabs(all){
+  var b=function(on,t,v){return '<button onclick="window._supEmpAll='+v+';renderSupEmployees(document.getElementById(\'sup-mod-body\'))" style="flex:1;padding:9px;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer;'+(on?'background:#5046E5;color:#fff;':'background:#F2F2F7;color:#1C1C1E;')+'">'+t+'</button>';};
+  return '<div style="display:flex;gap:6px;margin-bottom:12px;">'+b(!all,'👤 موظفيني','false')+b(all,'👥 كل الموظفين','true')+'</div>';
+}
+function renderOpsAllEmployees(body){
+  var f=window._opsSupF||'',q=(window._opsQ||'').trim(),bf=window._opsBrF||'';
+  var all=subs.filter(function(s){return !s.isLabEmp;});
+  var brs=[];all.forEach(function(s){if(s.branchName&&brs.indexOf(s.branchName)===-1)brs.push(s.branchName);});brs.sort(function(a,b){return a.localeCompare(b,'ar');});
+  var h=_opsEmpTabs(true);
+  h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">'+
+    '<button onclick="openSubBSReport()" style="padding:10px;background:#0F766E;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">🖨 تقرير PDF</button>'+
+    '<button onclick="exportSubsXls()" style="padding:10px;background:#16A34A;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">📤 تصدير Excel</button></div>';
+  h+=_subBSBanner(all,'');
+  h+='<div style="display:flex;gap:6px;margin-bottom:8px;">'+
+    '<select class="finp" style="margin:0;flex:1;" onchange="window._opsSupF=this.value;renderOpsAllEmployees(document.getElementById(\'sup-mod-body\'))"><option value="">كل المشرفين</option>'+
+    emps.filter(function(e){return all.some(function(s){return s.supervisorId===e.id;});}).map(function(e){return '<option value="'+e.id+'"'+(f===e.id?' selected':'')+'>'+esc(e.name)+'</option>';}).join('')+'</select>'+
+    '<select class="finp" style="margin:0;flex:1;" onchange="window._opsBrF=this.value;renderOpsAllEmployees(document.getElementById(\'sup-mod-body\'))"><option value="">كل الفروع</option>'+
+    brs.map(function(b){return '<option value="'+esc(b)+'"'+(bf===b?' selected':'')+'>'+esc(b)+'</option>';}).join('')+'<option value="__none"'+(bf==='__none'?' selected':'')+'>⚠️ ناقص البيانات</option></select></div>'+
+    '<input class="finp" style="margin:0 0 10px;" placeholder="🔍 بحث بالاسم" value="'+esc(q)+'" onchange="window._opsQ=this.value;renderOpsAllEmployees(document.getElementById(\'sup-mod-body\'))"/>';
+  var list=all.filter(function(s){
+    if(f&&s.supervisorId!==f)return false;
+    if(bf==='__none'){if(!_subNeedsBS(s))return false;}else if(bf&&s.branchName!==bf)return false;
+    if(q&&(s.name||'').indexOf(q)===-1)return false;return true;
+  }).sort(function(a,b){return (a.branchName||'ي').localeCompare(b.branchName||'ي','ar')||(a.shift||'').localeCompare(b.shift||'')||(a.name||'').localeCompare(b.name||'','ar');});
+  h+='<div style="font-size:11px;color:#8E8E93;margin-bottom:8px;">'+list.length+' موظف</div>';
+  list.forEach(function(s){
+    h+='<div class="card"'+(_subNeedsBS(s)?' style="'+RED_BOX+'"':'')+'><div class="crow"><div class="av a1" style="font-size:18px;">👤</div>'+
+      '<div class="ci"><div class="cn">'+esc(s.name)+(isOnLeave(s)?' <span class="leavebadge">🌴</span>':'')+'</div>'+
+      '<div class="cs">'+esc(s.role||'موظف فرعي')+' · المشرف: '+esc(_empName(s.supervisorId))+'</div>'+_subBSLine(s)+'</div>'+
+      '<div class="sbbtns"><button class="sbbtn" onclick="moveSub(\''+s.id+'\',\''+esc(s.name).replace(/'/g,'')+'\')" style="color:#fff;background:#5046E5;">↔ نقل</button></div></div></div>';
+  });
+  if(!list.length)h+='<div class="empty-st">لا يوجد موظفون</div>';
+  body.innerHTML=h;
+}
 function supEditSub(el){editSubFromSup(el.getAttribute('data-sid'));}
 
 function editSubFromSup(id){
