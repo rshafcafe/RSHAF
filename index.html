@@ -5780,6 +5780,11 @@ async function changeTaskStatus(taskId,newStatus){
   if(newStatus==='done'&&t.status!=='done'&&t.reqId&&t.certSubId)return certTaskConfirm(taskId); // مهمة شهادة صحية: لازم بيانات الشهادة الجديدة
   await fbUp('tasks',taskId,{status:newStatus,updatedAt:new Date().toISOString()});
   t.status=newStatus;
+  if(newStatus==='done'&&t.avVisitId&&t.avKey){try{
+    var _vs=await fbGet('adminVisits'),_v=(_vs||[]).find(function(x){return x.id===t.avVisitId;});
+    if(_v){var _fx=Object.assign({},_v.fixes||{});_fx[t.avKey]={status:'done',note:'تمت المعالجة عبر المهمة',at:new Date().toISOString(),by:curUser?curUser.name:''};
+      await fbUp('adminVisits',_v.id,{fixes:_fx,fixUpdatedAt:new Date().toISOString()});_v.fixes=_fx;}
+  }catch(e){console.warn('av task done',e);}}
   var body=document.getElementById('tasks-body');
   if(body)renderTasksAdmin(body);
   else{
@@ -7326,6 +7331,41 @@ function _avMarkPrev(){
     '<div style="font-size:10px;font-weight:500;color:#7F1D1D;">'+_avFxTxt(f)+'</div></div>';});
   pv.innerHTML=h+'</div>';
 }
+// نقطة «لم تتم المعالجة» أو لم تُعالَج خلال 5 أيام من تسجيل الزيارة → مهمة للمشرف مدتها يوم وخصمها 5
+var AV_TASK_AFTER_DAYS=5,AV_TASK_DAYS=1,AV_TASK_DEDUCT=5;
+function _avNeedsTask(v,f){
+  if((v.tasked||{})[f.k])return '';
+  var st=f.fx&&f.fx.status;
+  if(st==='not_done')return 'not_done';
+  if(st==='done')return '';
+  var c=Date.parse(v.createdAt||'');if(isNaN(c))c=Date.parse((v.date||'')+'T00:00:00');
+  return (!isNaN(c)&&Date.now()-c>=AV_TASK_AFTER_DAYS*864e5)?'late':'';
+}
+async function _avMakeTask(v,f,why){
+  var id=('avtask_'+v.id+'_'+f.k).replace(/[^\w-]/g,'_');
+  var data={empId:v.supId,title:'معالجة ملاحظة زيارة — '+(v.branchName||''),
+    description:f.item+' · '+(why==='not_done'?'أفاد المشرف: لم تتم المعالجة':'لم تُعالَج خلال '+AV_TASK_AFTER_DAYS+' أيام من الزيارة')+' · زيارة '+(v.date||''),
+    deadlineDays:AV_TASK_DAYS,importance:AV_TASK_DEDUCT,status:'pending',createdAt:new Date().toISOString(),date:bizDate(),createdBy:'system',
+    avVisitId:v.id,avKey:f.k,avItem:f.item,branchName:v.branchName||''};
+  try{ // لا تُنشأ إذا كانت موجودة (حتى لا تُعاد حالة مهمة قائمة)
+    await _fbFetch(FB+'/tasks/'+id+'?key='+KEY+'&currentDocument.exists=false',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:toF(data)})});
+  }catch(e){if(!(e&&(e.status===400||e.status===409)))throw e;} // موجودة مسبقاً
+  var tk=Object.assign({},v.tasked||{});tk[f.k]=id;
+  await fbUp('adminVisits',v.id,{tasked:tk});v.tasked=tk;
+  try{fbInvalidate('tasks');}catch(e){}
+  return id;
+}
+var _avSweeping=false;
+async function _avSweep(list){
+  if(_avSweeping)return 0;_avSweeping=true;var n=0;
+  try{
+    for(var i=0;i<(list||[]).length;i++){var v=list[i];if(!v||!v.id||!v.supId)continue;
+      var fs=_avFails(v);
+      for(var j=0;j<fs.length;j++){var why=_avNeedsTask(v,fs[j]);if(why){try{await _avMakeTask(v,fs[j],why);n++;}catch(e){console.warn('avtask',e);}}}
+    }
+  }finally{_avSweeping=false;}
+  return n;
+}
 function _avFails(v){
   var o=[],fx=v.fixes||{};
   _avNoteLines(v.note).forEach(function(t,j){o.push({k:'n'+j,item:t,note:true,fx:fx['n'+j]||null});});
@@ -7350,6 +7390,7 @@ function _avFixesHtml(v,ro){
       (f.fx.at?' <span style="color:#8E8E93;font-weight:500;">· '+esc(String(f.fx.at).slice(0,10))+'</span>':'')+'</div>'+
       (f.fx.note?'<div style="font-size:11px;color:#3A3A3C;margin-top:3px;white-space:pre-wrap;">📝 '+esc(f.fx.note)+'</div>':'');
     else if(!ro)h+='<div style="font-size:11px;color:#DC2626;margin-top:4px;">لم يرد المشرف بعد</div>';
+    if((v.tasked||{})[f.k])h+='<div style="display:inline-block;font-size:10px;font-weight:800;margin-top:5px;padding:2px 8px;border-radius:6px;background:#FEF3C7;color:#B45309;">📌 تحوّلت لمهمة — مدة يوم، خصم '+AV_TASK_DEDUCT+' نقاط</div>';
     if(ro)h+='<div style="display:flex;gap:6px;margin-top:7px;">'+
       '<button onclick="_avFixOpen(\''+v.id+'\',\''+f.k+'\',\'done\')" style="flex:1;padding:7px;border:none;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;'+(st==='done'?'background:#16A34A;color:#fff;':'background:#F0FDF4;color:#16A34A;')+'">✓ تمت المعالجة</button>'+
       '<button onclick="_avFixOpen(\''+v.id+'\',\''+f.k+'\',\'not_done\')" style="flex:1;padding:7px;border:none;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;'+(st==='not_done'?'background:#D97706;color:#fff;':'background:#FFFBEB;color:#D97706;')+'">✗ لم تتم المعالجة</button></div>';
@@ -7376,6 +7417,7 @@ async function _avFixSave(){
   fixes[a.k]={status:a.status,note:note,at:new Date().toISOString(),by:curUser?curUser.name:''};
   try{await fbUp('adminVisits',v.id,{fixes:fixes,fixUpdatedAt:new Date().toISOString()});v.fixes=fixes;}
   catch(e){btn.disabled=false;btn.textContent='حفظ';alert('تعذّر الحفظ — '+(e.message||''));return;}
+  if(a.status==='not_done'){var _f=_avFails(v).find(function(z){return z.k===a.k;});if(_f&&!(v.tasked||{})[a.k]){try{await _avMakeTask(v,_f,'not_done');alert('📌 تحوّلت النقطة إلى مهمة عليك: مدتها يوم واحد، وخصمها '+AV_TASK_DEDUCT+' نقاط إذا لم تُنفّذ');}catch(e){console.warn(e);}}}
   closeM();renderSupVisitNotes();
   try{loadBadges();}catch(e){}
 }
@@ -7389,6 +7431,7 @@ async function initSupNotesPage(){
     _avList=res[0]||[];if(!emps.length)emps=res[2];
   }catch(e){body.innerHTML='<div class="empty-st">تعذّر التحميل — '+esc(e.message||'')+'</div>';return;}
   renderSupNotes();
+  _avSweep(_avList).then(function(n){if(n)renderSupNotes();});
 }
 function _avShift(d){var m=_avMonth();m.m+=d;if(m.m<1){m.m=12;m.y--;}if(m.m>12){m.m=1;m.y++;}if(curRole==='supervisor')renderSupVisitNotes();else renderSupNotes();}
 function renderSupNotes(){
@@ -7455,6 +7498,7 @@ async function initSupVisitNotes(body){
   body.innerHTML='<div class="load-st">جاري التحميل...</div>';
   try{_avList=await fbGet('adminVisits',{fresh:true})||[];}catch(e){body.innerHTML='<div class="empty-st">تعذّر التحميل — '+esc(e.message||'')+'</div>';return;}
   renderSupVisitNotes();
+  _avSweep(_avList.filter(function(v){return v.supId===curUser.id;})).then(function(n){if(n)renderSupVisitNotes();});
 }
 function renderSupVisitNotes(){
   var body=document.getElementById('sup-mod-body');if(!body||!curUser)return;
@@ -9765,6 +9809,7 @@ async function loadBadges(){
   try{
     var av=await fbGet('adminVisits'),lv=(_lastSeen.visit_notes&&_lastSeen.visit_notes.ts)||'';
     _badges.visit_notes=(av||[]).filter(function(v){return v.supId===uid2&&((v.createdAt||'')>lv||_avPendingFixes(v)>0);}).length;
+    _avSweep((av||[]).filter(function(v){return v.supId===uid2;})).then(function(n){if(n)try{fbInvalidate('tasks');}catch(e){}});
   }catch(e){console.warn('visit notes badge',e);}
   renderBadges();
   _lvOpsBadge();
