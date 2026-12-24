@@ -1279,6 +1279,24 @@ function _subBSBanner(list,onclick){
   return '<div onclick="'+(onclick||'')+'" style="background:#DC2626;color:#fff;border-radius:12px;padding:11px 13px;margin-bottom:12px;font-size:13px;font-weight:800;text-align:center;cursor:pointer;">⚠️ '+n+' موظف ناقص بياناته (الفرع / الشفت) — اضغط للتعبئة</div>';
 }
 // ── تقرير شهري: فرع وشفت كل موظف (مع التنقلات خلال الشهر من bsHist) ──
+// تصدير كل الموظفين بالفروع والشفتات إلى Excel (جدول HTML بصيغة xls يفتح بالعربي مباشرة)
+function exportSubsXls(){
+  var list=(subs||[]).slice().sort(function(a,b){
+    var la=a.isLabEmp?1:0,lb=b.isLabEmp?1:0;if(la!==lb)return la-lb;
+    return (a.branchName||'ي').localeCompare(b.branchName||'ي','ar')||(a.shift||'z').localeCompare(b.shift||'z')||(a.name||'').localeCompare(b.name||'','ar');});
+  var cols=['#','الفرع','الشفت','الموظف','المسمى','المشرف','الجوال','انتهاء الشهادة الصحية','انتهاء التثقيف','الحالة'];
+  var rows=list.map(function(s,i){
+    var st=s.finalExitDate?'خروج نهائي '+s.finalExitDate:isOnLeave(s)?'إجازة':'';
+    return [i+1,s.isLabEmp?'المعمل':(s.branchName||'⚠️ غير محدد'),s.isLabEmp?'':s.branchName===SUB_DRIVERS?'—':(SUB_SHIFTS[s.shift]||'⚠️ غير محدد').replace(/^\S+\s/,''),
+      s.name||'',s.role||'',_empName(s.supervisorId)||'',s.phone||'',s.healthCertExpiry||'',s.healthEduExpiry||'',st];
+  });
+  var x='<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"></head><body dir="rtl"><table border="1" style="direction:rtl;font-family:Tahoma;">'+
+    '<tr>'+cols.map(function(c){return '<th style="background:#0F766E;color:#fff;">'+c+'</th>';}).join('')+'</tr>'+
+    rows.map(function(r){return '<tr>'+r.map(function(c,j){return '<td'+(j===6?' style="mso-number-format:\'@\'"':'')+'>'+esc(String(c))+'</td>';}).join('')+'</tr>';}).join('')+'</table></body></html>';
+  var blob=new Blob(['\ufeff'+x],{type:'application/vnd.ms-excel'}),a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='rshaf-employees-'+bizDate()+'.xls';document.body.appendChild(a);a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1500);
+}
 function openSubBSReport(){
   var d=new Date(bizDate()+'T00:00:00'),ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
   showM('<div class="shtitle">🏪 تقرير الفروع والشفتات</div>'+
@@ -3027,7 +3045,8 @@ function renderSupEmployees(body){
   var h='<div class="greet"><div class="gname">موظفوني الفرعيون</div><div class="gsub">'+mySubs.length+' موظف</div></div>';
   if(_isOpsMgr(curUser))h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">'+ // مدير التشغيل: نقل الموظفين بين الفروع + التقرير الشهري
     '<button onclick="adminTransferSub()" style="padding:10px;background:#5046E5;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">↔ نقل موظف</button>'+
-    '<button onclick="openSubBSReport()" style="padding:10px;background:#0F766E;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">🏪 تقرير الفروع والشفتات</button></div>';
+    '<button onclick="openSubBSReport()" style="padding:10px;background:#0F766E;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">🖨 تقرير PDF</button>'+
+    '<button onclick="exportSubsXls()" style="grid-column:1/-1;padding:10px;background:#16A34A;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">📤 تصدير Excel — كل الموظفين بالفروع</button></div>';
   h+=_subBSBanner(mySubs,'');
   if(!mySubs.length){h+='<div class="empty-st"><div style="font-size:40px;">👤</div><div style="font-size:13px;margin-top:10px;">لا يوجد موظفون فرعيون</div></div>';body.innerHTML=h;return;}
   h+=mySubs.map(function(s){
@@ -10124,6 +10143,10 @@ function _setSubsHtml(){
   var f=window._setSubFilter||'';
   var q=(window._setSubSearch||'').trim();
   var h='<button onclick="openAddSub()" style="width:100%;padding:11px;background:#5046E5;color:#fff;border:none;border-radius:11px;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;">+ إضافة موظف</button>';
+  h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">'+
+    '<button onclick="openSubBSReport()" style="padding:10px;background:#0F766E;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">🖨 تقرير PDF بالفروع والشفتات</button>'+
+    '<button onclick="exportSubsXls()" style="padding:10px;background:#16A34A;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">📤 تصدير Excel</button></div>';
+  h+=_subBSBanner(subs,'');
   h+='<div style="display:flex;gap:6px;margin-bottom:12px;">';
   h+='<select class="finp" style="margin:0;flex:1;" onchange="window._setSubFilter=this.value;renderSettings();"><option value="">كل المشرفين</option>'+
     emps.map(function(e){return '<option value="'+e.id+'"'+(f===e.id?' selected':'')+'>'+e.name+'</option>';}).join('')+
@@ -10139,9 +10162,9 @@ function _setSubsHtml(){
   h+='<div style="font-size:11px;color:#8E8E93;margin-bottom:8px;">'+list.length+' موظف</div>';
   list.forEach(function(s){
     var onLeave=isOnLeave(s),hc=certDaysLeft(s.healthCertExpiry),he=certDaysLeft(s.healthEduExpiry);
-    h+='<div style="background:#fff;border-radius:12px;border:1px solid #E5E5EA;padding:12px;margin-bottom:9px;'+(subCertAlert(s)?RED_BOX:'')+'">';
+    h+='<div style="background:#fff;border-radius:12px;border:1px solid #E5E5EA;padding:12px;margin-bottom:9px;'+(subCertAlert(s)||_subNeedsBS(s)?RED_BOX:'')+'">';
     h+='<div style="font-size:14px;font-weight:700;">'+s.name+(onLeave?' <span class="leavebadge">🌴 إجازة</span>':'')+(s.isLabEmp?' <span style="font-size:10px;color:#8E8E93;">🧪 معمل</span>':'')+'</div>';
-    h+='<div style="font-size:11px;color:#636366;margin:3px 0 6px;">'+(s.role||'موظف')+' · '+(s.supervisorId?'المشرف: '+_empName(s.supervisorId):'<span style="color:#DC2626;">غير معيّن</span>')+(s.phone?' · '+s.phone:'')+'</div>';
+    h+='<div style="font-size:11px;color:#636366;margin:3px 0 6px;">'+(s.role||'موظف')+' · '+(s.supervisorId?'المشرف: '+_empName(s.supervisorId):'<span style="color:#DC2626;">غير معيّن</span>')+(s.phone?' · '+s.phone:'')+'</div>'+_subBSLine(s);
     if(s.healthCertExpiry||s.healthEduExpiry){
       h+='<div style="font-size:10px;margin-bottom:6px;">'+
         (s.healthCertExpiry?'<span style="color:'+(hc<=30?'#DC2626':'#636366')+';">🩺 الشهادة: '+s.healthCertExpiry+(hc<0?' (منتهية)':hc<=30?' ('+hc+' يوم)':'')+'</span> ':'')+
