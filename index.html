@@ -1031,7 +1031,7 @@ async function doMove(id){
   if(!nid){alert('اختر المشرف الجديد');return;}
   var _sb=subs.find(function(x){return x.id===id;})||{},prevSup=_sb.supervisorId||'';
   var bs=_sb.isLabEmp?null:_subBSRead('mv'),mvDate=(document.getElementById('mv-date')||{}).value||bizDate();
-  if(bs&&(!bs.branchName||!bs.shift)){alert('حدد الفرع والشفت اللي انتقل لهم');return;}
+  if(bs&&(!bs.branchName||(!bs.shift&&bs.branchName!==SUB_DRIVERS))){alert('حدد الفرع والشفت اللي انتقل لهم');return;}
   if(prevSup===nid&&(!bs||(bs.branchName===_sb.branchName&&bs.shift===_sb.shift))){closeM();return;}
   var btn=document.getElementById('fok');if(btn)btn.disabled=true;
   // نقل الموظف
@@ -1232,8 +1232,9 @@ function _opsMgrName(){var o=emps.find(_isOpsMgr);return o?o.name:'مدير ال
 var _exitedSubs=[];
 // ══ فرع وشفت الموظف الفرعي ══ (موظفو المعمل مستثنون)
 var SUB_SHIFTS={morning:'☀️ صباحي',evening:'🌙 مسائي'};
-function _subNeedsBS(s){return !!(s&&!s.isLabEmp&&!(s.finalExitDate&&s.finalExitDate<=bizDate())&&(!s.branchName||!s.shift));}
-function _subMissingTxt(s){var a=[];if(!s.branchName)a.push('الفرع');if(!s.shift)a.push('الشفت');return a.join(' و');}
+var SUB_DRIVERS='السائقين'; // السائقون: بدون فرع/شفت
+function _subNeedsBS(s){return !!(s&&!s.isLabEmp&&!(s.finalExitDate&&s.finalExitDate<=bizDate())&&(!s.branchName||(!s.shift&&s.branchName!==SUB_DRIVERS)));}
+function _subMissingTxt(s){var a=[];if(!s.branchName)a.push('الفرع');if(!s.shift&&s.branchName!==SUB_DRIVERS)a.push('الشفت');return a.join(' و');}
 function _subBrList(supId){
   var e=(emps||[]).find(function(x){return x.id===supId;}),out=[],seen={};
   function add(b){if(!b||!b.name||_isLabBr(b))return;var k=b.branchId||b.name;if(seen[k])return;seen[k]=1;out.push({bid:b.branchId||'',name:b.name});}
@@ -1243,7 +1244,8 @@ function _subBrList(supId){
 }
 function _subBSFields(s,supId,pre){
   pre=pre||'sbs';var cur=(s&&s.branchName)||'',l=_subBrList(supId);
-  if(cur&&!l.some(function(b){return b.name===cur;}))l.unshift({bid:(s&&s.branchId)||'',name:cur});
+  if(cur&&cur!==SUB_DRIVERS&&!l.some(function(b){return b.name===cur;}))l.unshift({bid:(s&&s.branchId)||'',name:cur});
+  l.push({bid:'',name:SUB_DRIVERS});
   return '<div class="fgrid"><div><label class="flbl">الفرع *</label><select class="finp" id="'+pre+'-br"><option value="">— اختر —</option>'+
     l.map(function(b){return '<option value="'+esc(b.name)+'" data-bid="'+esc(b.bid)+'"'+(b.name===cur?' selected':'')+'>'+esc(b.name)+'</option>';}).join('')+'</select></div>'+
     '<div><label class="flbl">الشفت *</label><select class="finp" id="'+pre+'-sh"><option value="">— اختر —</option>'+
@@ -1269,6 +1271,7 @@ function _subBSApply(s,data,bs,date){
 function _subBSLine(s){
   if(s.isLabEmp)return '';
   if(_subNeedsBS(s))return '<div style="font-size:11px;font-weight:800;color:#DC2626;margin-top:3px;">⚠️ ناقص: '+_subMissingTxt(s)+'</div>';
+  if(s.branchName===SUB_DRIVERS)return '<div style="font-size:11px;color:#3A3A3C;margin-top:2px;">🚚 سائق</div>';
   return '<div style="font-size:11px;color:#3A3A3C;margin-top:2px;">🏪 '+esc(s.branchName)+' · '+(SUB_SHIFTS[s.shift]||'')+'</div>';
 }
 function _subBSBanner(list,onclick){
@@ -3269,7 +3272,7 @@ async function saveSubFromSup(id){
   var hedu=(document.getElementById('she').value||'').trim();
   var hcert=(document.getElementById('shc').value||'').trim();
   var _s=subs.find(function(x){return x.id===id;}),bs=_s&&!_s.isLabEmp?_subBSRead():null;
-  if(bs&&(!bs.branchName||!bs.shift)){alert('حدد الفرع والشفت');return;}
+  if(bs&&(!bs.branchName||(!bs.shift&&bs.branchName!==SUB_DRIVERS))){alert('حدد الفرع والشفت');return;}
   document.getElementById('fok').disabled=true;
   var data={name:name,role:role,phone:phone,healthEduExpiry:hedu,healthCertExpiry:hcert};
   _subBSApply(_s,data,bs);
@@ -9557,7 +9560,7 @@ async function saveTransferSub(){
   var supId=(document.getElementById('tr-sup')||{value:''}).value;
   if(!subId||!supId){alert('اختر الموظف والمشرف');return;}
   var bs=_subBSRead('tr'),trDate=(document.getElementById('tr-date')||{}).value||bizDate();
-  if(!bs||!bs.branchName||!bs.shift){alert('حدد الفرع والشفت اللي انتقل لهم');return;}
+  if(!bs||!bs.branchName||(!bs.shift&&bs.branchName!==SUB_DRIVERS)){alert('حدد الفرع والشفت اللي انتقل لهم');return;}
   var btn=document.getElementById('fok');if(btn){btn.disabled=true;btn.textContent='جاري...';}
   var sub=subs.find(function(s){return s.id===subId;}),sup=emps.find(function(e){return e.id===supId;});
   var prev=sub?{sup:sub.supervisorId||'',b:sub.branchName||'',sh:sub.shift||''}:{};
