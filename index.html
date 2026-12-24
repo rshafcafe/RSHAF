@@ -3025,6 +3025,9 @@ function renderSupEmployees(body){
   if(!curUser)return;
   var mySubs=subs.filter(function(s){return s.supervisorId===curUser.id;});
   var h='<div class="greet"><div class="gname">موظفوني الفرعيون</div><div class="gsub">'+mySubs.length+' موظف</div></div>';
+  if(_isOpsMgr(curUser))h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">'+ // مدير التشغيل: نقل الموظفين بين الفروع + التقرير الشهري
+    '<button onclick="adminTransferSub()" style="padding:10px;background:#5046E5;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">↔ نقل موظف</button>'+
+    '<button onclick="openSubBSReport()" style="padding:10px;background:#0F766E;color:#fff;border:none;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">🏪 تقرير الفروع والشفتات</button></div>';
   h+=_subBSBanner(mySubs,'');
   if(!mySubs.length){h+='<div class="empty-st"><div style="font-size:40px;">👤</div><div style="font-size:13px;margin-top:10px;">لا يوجد موظفون فرعيون</div></div>';body.innerHTML=h;return;}
   h+=mySubs.map(function(s){
@@ -9545,7 +9548,7 @@ async function saveNewSub(){
 }
 function adminTransferSub(){
   if(!subs.length){alert('لا يوجد موظفون');return;}
-  var subOpts=subs.filter(function(s){return !s.isLabEmp;}).map(function(s){return '<option value="'+s.id+'">'+s.name+'</option>';}).join('');
+  var subOpts=subs.filter(function(s){return !s.isLabEmp;}).slice().sort(function(a,b){return (a.branchName||'').localeCompare(b.branchName||'','ar')||(a.name||'').localeCompare(b.name||'','ar');}).map(function(s){return '<option value="'+s.id+'">'+esc(s.name)+(s.branchName?' — '+esc(s.branchName)+(SUB_SHIFTS[s.shift]?' ('+SUB_SHIFTS[s.shift]+')':''):'')+'</option>';}).join('');
   var supOpts=emps.map(function(e){return '<option value="'+e.id+'">'+e.name+'</option>';}).join('');
   var html='<div class="shtitle">↔ نقل موظف</div>';
   html+='<label class="flbl">الموظف</label><select class="finp" id="tr-sub">'+subOpts+'</select>';
@@ -9567,10 +9570,11 @@ async function saveTransferSub(){
   var upd={supervisorId:supId,supervisorName:sup?sup.name:''};_subBSApply(sub,upd,bs,trDate);
   await fbUp('subEmployees',subId,upd);
   if(sub)Object.assign(sub,upd);
-  if(prev.sup!==supId){var lr={subId:subId,subName:sub?sub.name:'',fromSupId:prev.sup||'',toSupId:supId,date:trDate,ts:Date.now(),fromBranch:prev.b||'',fromShift:prev.sh||'',toBranch:bs.branchName,toShift:bs.shift};
+  if(prev.sup!==supId||prev.b!==bs.branchName||prev.sh!==bs.shift){var lr={subId:subId,subName:sub?sub.name:'',fromSupId:prev.sup||'',toSupId:supId,date:trDate,ts:Date.now(),fromBranch:prev.b||'',fromShift:prev.sh||'',toBranch:bs.branchName,toShift:bs.shift};
     try{await fbAdd('subTransferLog',lr);(window._subTransferLog=window._subTransferLog||[]).push(lr);}catch(e){console.warn(e);}}
   closeM();
-  var body=document.getElementById('emp-rating-body');if(body)renderAdminEmpRating(body);
+  if(curRole==='supervisor'){var sb2=document.getElementById('sup-mod-body');if(sb2)renderSupEmployees(sb2);}
+  else{var body=document.getElementById('emp-rating-body');if(body)renderAdminEmpRating(body);}
   alert('تم النقل');
 }
 
