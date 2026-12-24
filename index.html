@@ -962,7 +962,7 @@ function renderSubs(){
       '<div class="av a1" style="font-size:17px;">👤</div>'+
       '<div class="ci"><div class="cn">'+s.name+(onLeave?' <span class="leavebadge">🌴</span>':'')+
       (s.healthCertExpiry?' '+expBadge(s.healthCertExpiry):'')+
-      '</div><div class="cs">'+(s.role||'موظف فرعي')+' · '+(sup?'مشرف: '+sup.name:'غير معيّن')+'</div></div>'+
+      '</div><div class="cs">'+(s.role||'موظف فرعي')+' · '+(sup?'مشرف: '+sup.name:'غير معيّن')+'</div>'+_subBSLine(s)+'</div>'+
       '<div class="sbbtns">'+
       '<button class="sbbtn" onclick="editSub(\''+s.id+'\')" style="color:#065F46;background:#ECFDF5;">تعديل</button>'+
       (onLeave?'<button class="sbbtn" onclick="cancelLeave(\''+s.id+'\')" style="color:#065F46;background:#ECFDF5;">إلغاء إجازة</button>':
@@ -981,11 +981,13 @@ function subForm(s){
   h+='<div class="fgrid"><div><label class="flbl">انتهاء التثقيف</label><input class="finp" id="she" type="date" value="'+(s?s.healthEduExpiry||'':'')+'" style="margin-bottom:0;"/></div>';
   h+='<div><label class="flbl">انتهاء الشهادة</label><input class="finp" id="shc" type="date" value="'+(s?s.healthCertExpiry||'':'')+'" style="margin-bottom:0;"/></div></div>';
   h+='<label class="flbl" style="margin-top:11px;">تعيين للمشرف</label>';
-  h+='<select class="finp" id="ss"><option value="">— اختر المشرف —</option>'+supOpts+'</select>';
+  h+='<select class="finp" id="ss" onchange="_subBSRefresh(this.value)"><option value="">— اختر المشرف —</option>'+supOpts+'</select>';
+  if(!(s&&s.isLabEmp))h+='<div id="sbs-wrap">'+_subBSFields(s,s?s.supervisorId:'')+'</div>';
   h+='<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button><button class="fok" id="fok" onclick="saveSub(\''+(s?s.id:'')+'\')">'+( s?'حفظ':'إضافة')+'</button></div>';
   showM(h);
 }
 function openAddSub(){subForm(null);}
+function _subBSRefresh(supId,pre){pre=pre||'sbs';var w=document.getElementById(pre+'-wrap');if(!w)return;var cur=_subBSRead(pre)||{};w.innerHTML=_subBSFields({branchName:'',shift:cur.shift||''},supId,pre);}
 function editSub(id){var s=subs.find(function(x){return x.id===id;});if(s)subForm(s);}
 async function saveSub(id){
   var name=(document.getElementById('sn').value||'').trim();if(!name){alert('الاسم مطلوب');return;}
@@ -995,8 +997,10 @@ async function saveSub(id){
   var hcert=(document.getElementById('shc').value||'').trim();
   var supId=document.getElementById('ss').value;
   var sup=emps.find(function(e){return e.id===supId;});
+  var _s=id?subs.find(function(x){return x.id===id;}):null,bs=_subBSRead();
   document.getElementById('fok').disabled=true;
   var data={name:name,role:role,phone:phone,healthEduExpiry:hedu,healthCertExpiry:hcert,supervisorId:supId||'',supervisorName:sup?sup.name:''};
+  if(bs&&(bs.branchName||bs.shift))_subBSApply(_s,data,bs);
   if(id){
     await fbUp('subEmployees',id,data);
     var i=subs.findIndex(function(x){return x.id===id;});
@@ -1010,10 +1014,14 @@ async function saveSub(id){
 }
 async function delSub(id){if(!confirm('حذف الموظف الفرعي؟'))return;await fbDel('subEmployees',id);subs=subs.filter(function(x){return x.id!==id;});renderSubs();}
 function moveSub(id,name){
-  var opts=emps.map(function(e){return'<option value="'+e.id+'">'+e.name+'</option>';}).join('');
+  var sb=subs.find(function(x){return x.id===id;})||{};
+  var opts=emps.map(function(e){return'<option value="'+e.id+'"'+(e.id===sb.supervisorId?' selected':'')+'>'+e.name+'</option>';}).join('');
   showM('<div class="shtitle">نقل '+name+'</div>'+
+    (sb.branchName?'<div style="font-size:12px;background:#F2F2F7;border-radius:9px;padding:7px 10px;margin-bottom:10px;">الحالي: 🏪 '+esc(sb.branchName)+' · '+(SUB_SHIFTS[sb.shift]||'—')+'</div>':'')+
     '<label class="flbl">المشرف الجديد</label>'+
-    '<select class="finp" id="ns"><option value="">— اختر —</option>'+opts+'</select>'+
+    '<select class="finp" id="ns" onchange="_subBSRefresh(this.value,\'mv\')"><option value="">— اختر —</option>'+opts+'</select>'+
+    (sb.isLabEmp?'':'<div id="mv-wrap">'+_subBSFields({shift:sb.shift},sb.supervisorId,'mv')+'</div>')+
+    '<label class="flbl">تاريخ النقل</label><input class="finp" id="mv-date" type="date" value="'+bizDate()+'"/>'+
     '<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button>'+
     '<button class="fok" id="fok" onclick="doMove(\''+id+'\')">نقل</button></div>');
 }
@@ -1021,15 +1029,19 @@ async function doMove(id){
   var nid=document.getElementById('ns').value;
   var sup=emps.find(function(e){return e.id===nid;});
   if(!nid){alert('اختر المشرف الجديد');return;}
-  var prevSup=((subs.find(function(x){return x.id===id;}))||{}).supervisorId||'';
-  if(prevSup===nid){closeM();return;}
+  var _sb=subs.find(function(x){return x.id===id;})||{},prevSup=_sb.supervisorId||'';
+  var bs=_sb.isLabEmp?null:_subBSRead('mv'),mvDate=(document.getElementById('mv-date')||{}).value||bizDate();
+  if(bs&&(!bs.branchName||!bs.shift)){alert('حدد الفرع والشفت اللي انتقل لهم');return;}
+  if(prevSup===nid&&(!bs||(bs.branchName===_sb.branchName&&bs.shift===_sb.shift))){closeM();return;}
   var btn=document.getElementById('fok');if(btn)btn.disabled=true;
   // نقل الموظف
-  await fbUp('subEmployees',id,{supervisorId:nid||'',supervisorName:sup?sup.name:''});
+  var upd={supervisorId:nid||'',supervisorName:sup?sup.name:''};_subBSApply(_sb,upd,bs,mvDate);
+  await fbUp('subEmployees',id,upd);
   var i=subs.findIndex(function(x){return x.id===id;});
-  if(i!==-1){subs[i].supervisorId=nid;subs[i].supervisorName=sup?sup.name:'';}
+  if(i!==-1)Object.assign(subs[i],upd);
   // سجل النقل — التقييمات السابقة تبقى للمشرف القديم ولا تُعدَّل
-  var logRec={subId:id,subName:(subs[i]||{}).name||'',fromSupId:prevSup,toSupId:nid||'',date:bizDate(),ts:Date.now()};
+  var logRec={subId:id,subName:(subs[i]||{}).name||'',fromSupId:prevSup,toSupId:nid||'',date:mvDate,ts:Date.now(),
+    fromBranch:_sb.branchName||'',fromShift:_sb.shift||'',toBranch:bs?bs.branchName:'',toShift:bs?bs.shift:''};
   await fbAdd('subTransferLog',logRec);
   (window._subTransferLog=window._subTransferLog||[]).push(logRec);
   closeM();renderSubs();if(curEmp)openDet(curEmp);
@@ -1079,6 +1091,7 @@ function renderSupHome(){
   extraIds.forEach(function(eid){if(!showMods.find(function(m){return m.id===eid;})){var m=MODS.find(function(x){return x.id===eid;});if(m)showMods.unshift(m);}});
   var h='<div class="greet"><div class="gname">مرحباً، '+emp.name+'</div>'+
     '<div class="gsub">'+mySubs.length+' موظف فرعي'+(onLeaveCnt?' · '+onLeaveCnt+' بإجازة':'')+'</div></div>';
+  h+=_subBSBanner(mySubs,"supModById('employees')");
   h+='<div class="mgrid">';
   showMods.forEach(function(m){
     h+='<div class="mcard"'+(m.id==="tasks"||m.id==="whatsapp"||m.id==="issues"||m.id==="licenses"||m.id==="requests"?' data-sec="'+m.id+'"':'')+' onclick="supModById(\''+m.id+'\')">'+
@@ -1217,6 +1230,107 @@ function _isOpsMgr(e){
 function _opsMgrName(){var o=emps.find(_isOpsMgr);return o?o.name:'مدير التشغيل';}
 // ── الخروج النهائي: بعد تاريخه يُخفى الموظف من القوائم والتقييمات (يُحفظ في _exitedSubs) ──
 var _exitedSubs=[];
+// ══ فرع وشفت الموظف الفرعي ══ (موظفو المعمل مستثنون)
+var SUB_SHIFTS={morning:'☀️ صباحي',evening:'🌙 مسائي'};
+function _subNeedsBS(s){return !!(s&&!s.isLabEmp&&!(s.finalExitDate&&s.finalExitDate<=bizDate())&&(!s.branchName||!s.shift));}
+function _subMissingTxt(s){var a=[];if(!s.branchName)a.push('الفرع');if(!s.shift)a.push('الشفت');return a.join(' و');}
+function _subBrList(supId){
+  var e=(emps||[]).find(function(x){return x.id===supId;}),out=[],seen={};
+  function add(b){if(!b||!b.name||_isLabBr(b))return;var k=b.branchId||b.name;if(seen[k])return;seen[k]=1;out.push({bid:b.branchId||'',name:b.name});}
+  if(e)(e.branches||[]).forEach(function(b){if(!_isOvCopy(b,e)&&!_isDupOfOther(b,e))add(b);});
+  if(!out.length)_allBranchEntries().forEach(function(x){add(x.b);});
+  return out;
+}
+function _subBSFields(s,supId,pre){
+  pre=pre||'sbs';var cur=(s&&s.branchName)||'',l=_subBrList(supId);
+  if(cur&&!l.some(function(b){return b.name===cur;}))l.unshift({bid:(s&&s.branchId)||'',name:cur});
+  return '<div class="fgrid"><div><label class="flbl">الفرع *</label><select class="finp" id="'+pre+'-br"><option value="">— اختر —</option>'+
+    l.map(function(b){return '<option value="'+esc(b.name)+'" data-bid="'+esc(b.bid)+'"'+(b.name===cur?' selected':'')+'>'+esc(b.name)+'</option>';}).join('')+'</select></div>'+
+    '<div><label class="flbl">الشفت *</label><select class="finp" id="'+pre+'-sh"><option value="">— اختر —</option>'+
+    Object.keys(SUB_SHIFTS).map(function(k){return '<option value="'+k+'"'+((s&&s.shift)===k?' selected':'')+'>'+SUB_SHIFTS[k]+'</option>';}).join('')+'</select></div></div>';
+}
+function _subBSRead(pre){
+  pre=pre||'sbs';var b=document.getElementById(pre+'-br'),h=document.getElementById(pre+'-sh');if(!b||!h)return null;
+  var o=b.options[b.selectedIndex];return{branchName:b.value||'',branchId:(o&&o.getAttribute('data-bid'))||'',shift:h.value||''};
+}
+// يضيف للبيانات فرع/شفت وسجلاً تاريخياً (bsHist) إذا تغيّرا — للتقرير الشهري
+function _subBSApply(s,data,bs,date){
+  if(!bs)return data;
+  data.branchName=bs.branchName;data.branchId=bs.branchId;data.shift=bs.shift;
+  if(!s||s.branchName!==bs.branchName||s.shift!==bs.shift){
+    var h=((s&&s.bsHist)||[]).slice();date=date||bizDate();
+    if(!h.length&&s&&s.branchName)h.push({d:'2000-01-01',b:s.branchName,bid:s.branchId||'',sh:s.shift||'',sup:s.supervisorId||''}); // الوضع السابق قبل أول تغيير
+    h=h.filter(function(x){return x.d!==date;});
+    h.push({d:date,b:bs.branchName,bid:bs.branchId,sh:bs.shift,sup:data.supervisorId||(s&&s.supervisorId)||''});
+    data.bsHist=h;
+  }
+  return data;
+}
+function _subBSLine(s){
+  if(s.isLabEmp)return '';
+  if(_subNeedsBS(s))return '<div style="font-size:11px;font-weight:800;color:#DC2626;margin-top:3px;">⚠️ ناقص: '+_subMissingTxt(s)+'</div>';
+  return '<div style="font-size:11px;color:#3A3A3C;margin-top:2px;">🏪 '+esc(s.branchName)+' · '+(SUB_SHIFTS[s.shift]||'')+'</div>';
+}
+function _subBSBanner(list,onclick){
+  var n=(list||[]).filter(_subNeedsBS).length;if(!n)return '';
+  return '<div onclick="'+(onclick||'')+'" style="background:#DC2626;color:#fff;border-radius:12px;padding:11px 13px;margin-bottom:12px;font-size:13px;font-weight:800;text-align:center;cursor:pointer;">⚠️ '+n+' موظف ناقص بياناته (الفرع / الشفت) — اضغط للتعبئة</div>';
+}
+// ── تقرير شهري: فرع وشفت كل موظف (مع التنقلات خلال الشهر من bsHist) ──
+function openSubBSReport(){
+  var d=new Date(bizDate()+'T00:00:00'),ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  showM('<div class="shtitle">🏪 تقرير الفروع والشفتات</div>'+
+    '<label class="flbl">الشهر</label><input class="finp" id="bsr-m" type="month" value="'+ym+'"/>'+
+    '<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button><button class="fok" onclick="printSubBSReport(document.getElementById(\'bsr-m\').value)">عرض التقرير</button></div>');
+}
+function _subBSSegments(s,ms,me){
+  var h=(s.bsHist||[]).filter(function(x){return x&&x.d&&x.d<=me;}).slice().sort(function(a,b){return a.d.localeCompare(b.d);});
+  if(!h.length)return s.branchName?[{from:ms,to:me,b:s.branchName,sh:s.shift||''}]:[];
+  var start=0;for(var i=0;i<h.length;i++)if(h[i].d<=ms)start=i;
+  var seg=[];
+  for(var j=start;j<h.length;j++){
+    var f=j===start?ms:(h[j].d<ms?ms:h[j].d),nx=h[j+1];
+    var to=nx?_fmt(new Date(new Date(nx.d+'T00:00:00').getTime()-864e5)):me;if(to>me)to=me;
+    if(to<f)continue;seg.push({from:f,to:to,b:h[j].b,sh:h[j].sh||''});
+  }
+  return seg;
+}
+function printSubBSReport(ym){
+  if(!/^\d{4}-\d{2}$/.test(ym||'')){alert('اختر الشهر');return;}
+  var y=parseInt(ym.slice(0,4)),m=parseInt(ym.slice(5,7)),ms=ym+'-01',me=_fmt(new Date(y,m,0));
+  var all=(subs||[]).concat(_exitedSubs||[]).filter(function(s){return s&&!s.isLabEmp&&!(s.finalExitDate&&s.finalExitDate<ms)&&!((s.createdAt||'').slice(0,10)>me);});
+  var supN=function(id){var e=(emps||[]).find(function(x){return x.id===id;});return e?e.name:'';};
+  var byBr={},moves=[],missing=[];
+  all.forEach(function(s){
+    var seg=_subBSSegments(s,ms,me);
+    if(!seg.length||_subNeedsBS(s))missing.push(s);
+    if(seg.length>1)moves.push({s:s,seg:seg});
+    seg.forEach(function(g){var k=g.b||'—';byBr[k]=byBr[k]||{morning:[],evening:[],'':[]};
+      (byBr[k][g.sh]||byBr[k]['']).push({s:s,g:g,full:g.from===ms&&g.to===me});});
+  });
+  var dd=function(x){return x.slice(8,10)+'/'+x.slice(5,7);};
+  var who=function(o){return esc(o.s.name)+(o.full?'':' <span class="p">('+dd(o.g.from)+' – '+dd(o.g.to)+')</span>')+(o.s.finalExitDate&&o.s.finalExitDate<=me?' <span class="x">خروج نهائي '+esc(o.s.finalExitDate)+'</span>':'');};
+  var rows=Object.keys(byBr).sort(function(a,b){return a.localeCompare(b,'ar');}).map(function(k){
+    var r=byBr[k],mn=r.morning.length,ev=r.evening.length;
+    return '<tr><td class="b">'+esc(k)+'</td><td>'+(r.morning.map(who).join('<br>')||'<span class="e">—</span>')+'</td><td>'+(r.evening.map(who).join('<br>')||'<span class="e">—</span>')+'</td><td class="n">'+mn+'</td><td class="n">'+ev+'</td><td class="n"><b>'+(mn+ev+r[''].length)+'</b></td></tr>';
+  }).join('');
+  var mvRows=moves.map(function(o){return '<tr><td>'+esc(o.s.name)+'</td><td>'+o.seg.map(function(g){return dd(g.from)+'–'+dd(g.to)+': '+esc(g.b)+' · '+(SUB_SHIFTS[g.sh]||'—');}).join('<br>')+'</td></tr>';}).join('');
+  var tm=0,te=0;Object.keys(byBr).forEach(function(k){tm+=byBr[k].morning.length;te+=byBr[k].evening.length;});
+  var html='<!DOCTYPE html><html dir="rtl"><head><meta charset="UTF-8"><title>تقرير الفروع والشفتات '+ym+'</title><style>'+
+    'body{font-family:Tahoma,Arial;direction:rtl;padding:24px;font-size:12px;color:#1C1C1E}h1{color:#0F766E;font-size:19px;margin:0 0 4px}.sub{color:#8E8E93;margin-bottom:14px}'+
+    'table{width:100%;border-collapse:collapse;margin-bottom:18px}th{background:#0F766E;color:#fff;padding:7px;font-size:12px}td{border:1px solid #E5E5EA;padding:6px 8px;vertical-align:top;line-height:1.7}'+
+    'td.b{font-weight:700;background:#F0FDFA;white-space:nowrap}td.n{text-align:center}.p{color:#D97706;font-size:10px}.x{color:#DC2626;font-size:10px}.e{color:#C7C7CC}h2{font-size:14px;margin:16px 0 6px}'+
+    '.sum{display:flex;gap:10px;margin-bottom:14px}.sum div{flex:1;background:#F9F9FB;border-radius:10px;padding:10px;text-align:center}.sum b{display:block;font-size:20px;color:#0F766E}'+
+    '.miss{background:#FEF2F2;border:1px solid #FCA5A5;border-radius:9px;padding:9px 11px;color:#B91C1C}@media print{button{display:none}}</style></head><body>'+
+    '<button onclick="print()" style="float:left;padding:7px 14px;background:#0F766E;color:#fff;border:none;border-radius:8px;cursor:pointer;">🖨 طباعة</button>'+
+    '<h1>🏪 تقرير الفروع والشفتات</h1><div class="sub">شهر '+ym+' · '+all.length+' موظف (بدون موظفي المعمل)</div>'+
+    '<div class="sum"><div><b>'+Object.keys(byBr).filter(function(k){return k!=='—';}).length+'</b>فرع</div><div><b>'+tm+'</b>☀️ صباحي</div><div><b>'+te+'</b>🌙 مسائي</div><div><b>'+moves.length+'</b>تنقّل خلال الشهر</div></div>'+
+    '<table><tr><th>الفرع</th><th>☀️ صباحي</th><th>🌙 مسائي</th><th>ص</th><th>م</th><th>المجموع</th></tr>'+rows+'</table>'+
+    (mvRows?'<h2>🔄 التنقلات خلال الشهر</h2><table><tr><th>الموظف</th><th>الفترات</th></tr>'+mvRows+'</table>':'')+
+    (missing.length?'<h2>⚠️ ناقص بياناته</h2><div class="miss">'+missing.map(function(s){return esc(s.name)+' ('+(_subMissingTxt(s)||'الفرع')+' — '+esc(supN(s.supervisorId)||'بدون مشرف')+')';}).join(' · ')+'</div>':'')+
+    '<div style="margin-top:18px;color:#8E8E93;font-size:10px;">نظام رشف · '+new Date().toLocaleDateString('ar-SA')+'</div></body></html>';
+  var w=window.open('','_blank');if(!w){alert('فعّل النوافذ المنبثقة');return;}
+  w.document.write(html);w.document.close();closeM();
+}
 function _activeSubs(list){
   var t=bizDate(),act=[],ex=[];
   (list||[]).forEach(function(s){(s&&s.finalExitDate&&s.finalExitDate<=t?ex:act).push(s);});
@@ -2908,13 +3022,14 @@ function renderSupEmployees(body){
   if(!curUser)return;
   var mySubs=subs.filter(function(s){return s.supervisorId===curUser.id;});
   var h='<div class="greet"><div class="gname">موظفوني الفرعيون</div><div class="gsub">'+mySubs.length+' موظف</div></div>';
+  h+=_subBSBanner(mySubs,'');
   if(!mySubs.length){h+='<div class="empty-st"><div style="font-size:40px;">👤</div><div style="font-size:13px;margin-top:10px;">لا يوجد موظفون فرعيون</div></div>';body.innerHTML=h;return;}
   h+=mySubs.map(function(s){
     var onLeave=isOnLeave(s);
-    return '<div class="card"'+(subCertAlert(s)?' style="'+RED_BOX+'"':'')+'>'+
+    return '<div class="card"'+(subCertAlert(s)||_subNeedsBS(s)?' style="'+RED_BOX+'"':'')+'>'+
       '<div class="crow"><div class="av a1" style="font-size:18px;">👤</div>'+
       '<div class="ci"><div class="cn">'+s.name+(onLeave?' <span class="leavebadge">🌴</span>':'')+(s.finalExitDate?' <span style="font-size:10px;font-weight:700;background:#FEE2E2;color:#B91C1C;padding:2px 7px;border-radius:5px;">🚪 خروج نهائي '+s.finalExitDate+'</span>':'')+'</div>'+
-      '<div class="cs">'+(s.role||'موظف فرعي')+(s.phone?' · '+s.phone:'')+'</div>'+
+      '<div class="cs">'+(s.role||'موظف فرعي')+(s.phone?' · '+s.phone:'')+'</div>'+_subBSLine(s)+
       (s.healthCertExpiry?'<div style="font-size:10px;color:#8E8E93;">شهادة: '+s.healthCertExpiry+' '+expBadge(s.healthCertExpiry)+'</div>':'')+
       (s.healthEduExpiry?'<div style="font-size:10px;color:#8E8E93;">تثقيف: '+s.healthEduExpiry+' '+expBadge(s.healthEduExpiry)+'</div>':'')+
       '</div>'+
@@ -3139,6 +3254,7 @@ function editSubFromSup(id){
     '<label class="flbl">الاسم</label><input class="finp" id="sn" value="'+(s.name||'')+'"/>'+
     '<label class="flbl">الدور</label><input class="finp" id="sr" value="'+(s.role||'')+'"/>'+
     '<label class="flbl">الجوال</label><input class="finp" id="sph" type="tel" value="'+(s.phone||'')+'"/>'+
+    (s.isLabEmp?'':_subBSFields(s,s.supervisorId))+
     '<div class="fgrid">'+
     '<div><label class="flbl">انتهاء التثقيف</label><input class="finp" id="she" type="date" value="'+(s.healthEduExpiry||'')+'" style="margin-bottom:0;"/></div>'+
     '<div><label class="flbl">انتهاء الشهادة</label><input class="finp" id="shc" type="date" value="'+(s.healthCertExpiry||'')+'" style="margin-bottom:0;"/></div>'+
@@ -3152,8 +3268,11 @@ async function saveSubFromSup(id){
   var phone=(document.getElementById('sph').value||'').trim();
   var hedu=(document.getElementById('she').value||'').trim();
   var hcert=(document.getElementById('shc').value||'').trim();
+  var _s=subs.find(function(x){return x.id===id;}),bs=_s&&!_s.isLabEmp?_subBSRead():null;
+  if(bs&&(!bs.branchName||!bs.shift)){alert('حدد الفرع والشفت');return;}
   document.getElementById('fok').disabled=true;
   var data={name:name,role:role,phone:phone,healthEduExpiry:hedu,healthCertExpiry:hcert};
+  _subBSApply(_s,data,bs);
   await fbUp('subEmployees',id,data);
   var i=subs.findIndex(function(x){return x.id===id;});
   if(i!==-1)subs[i]=Object.assign(subs[i],data);
@@ -4461,7 +4580,9 @@ function renderAdminEmpRating(body){
     '<button onclick="adminAddSub()" style="padding:9px;background:#5046E5;color:#fff;border:none;border-radius:9px;font-size:12px;font-weight:600;cursor:pointer;">+ موظف</button>'+
     '<button onclick="adminTransferSub()" style="padding:9px;background:#F2F2F7;color:#1C1C1E;border:none;border-radius:9px;font-size:12px;font-weight:600;cursor:pointer;">↔ نقل</button>'+
     '<button onclick="openEvalSummary()" style="padding:9px;background:#1C1C1E;color:#fff;border:none;border-radius:9px;font-size:12px;font-weight:600;cursor:pointer;">📊 ملخص</button>'+
-    '</div>';
+    '</div>'+
+    '<button onclick="openSubBSReport()" style="width:100%;padding:10px;background:#0F766E;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;">🏪 تقرير الفروع والشفتات الشهري</button>'+
+    _subBSBanner(subs,'openSubBSReport()');
   if(!subs.length){
     body.innerHTML=h+'<div class="empty-st"><div style="font-size:36px;">👥</div><div style="font-size:13px;margin-top:10px;">لا يوجد موظفون فرعيون</div></div>';
     return;
@@ -9425,7 +9546,9 @@ function adminTransferSub(){
   var supOpts=emps.map(function(e){return '<option value="'+e.id+'">'+e.name+'</option>';}).join('');
   var html='<div class="shtitle">↔ نقل موظف</div>';
   html+='<label class="flbl">الموظف</label><select class="finp" id="tr-sub">'+subOpts+'</select>';
-  html+='<label class="flbl">إلى مشرف</label><select class="finp" id="tr-sup">'+supOpts+'</select>';
+  html+='<label class="flbl">إلى مشرف</label><select class="finp" id="tr-sup" onchange="_subBSRefresh(this.value,\'tr\')">'+supOpts+'</select>';
+  html+='<div id="tr-wrap">'+_subBSFields(null,emps[0]&&emps[0].id,'tr')+'</div>';
+  html+='<label class="flbl">تاريخ النقل</label><input class="finp" id="tr-date" type="date" value="'+bizDate()+'"/>';
   html+='<div class="fbrow"><button class="fcancel" onclick="closeM()">إلغاء</button><button class="fok" id="fok" onclick="saveTransferSub()">نقل</button></div>';
   showM(html);
 }
@@ -9433,9 +9556,16 @@ async function saveTransferSub(){
   var subId=(document.getElementById('tr-sub')||{value:''}).value;
   var supId=(document.getElementById('tr-sup')||{value:''}).value;
   if(!subId||!supId){alert('اختر الموظف والمشرف');return;}
+  var bs=_subBSRead('tr'),trDate=(document.getElementById('tr-date')||{}).value||bizDate();
+  if(!bs||!bs.branchName||!bs.shift){alert('حدد الفرع والشفت اللي انتقل لهم');return;}
   var btn=document.getElementById('fok');if(btn){btn.disabled=true;btn.textContent='جاري...';}
-  await fbUp('subEmployees',subId,{supervisorId:supId});
-  var sub=subs.find(function(s){return s.id===subId;});if(sub)sub.supervisorId=supId;
+  var sub=subs.find(function(s){return s.id===subId;}),sup=emps.find(function(e){return e.id===supId;});
+  var prev=sub?{sup:sub.supervisorId||'',b:sub.branchName||'',sh:sub.shift||''}:{};
+  var upd={supervisorId:supId,supervisorName:sup?sup.name:''};_subBSApply(sub,upd,bs,trDate);
+  await fbUp('subEmployees',subId,upd);
+  if(sub)Object.assign(sub,upd);
+  if(prev.sup!==supId){var lr={subId:subId,subName:sub?sub.name:'',fromSupId:prev.sup||'',toSupId:supId,date:trDate,ts:Date.now(),fromBranch:prev.b||'',fromShift:prev.sh||'',toBranch:bs.branchName,toShift:bs.shift};
+    try{await fbAdd('subTransferLog',lr);(window._subTransferLog=window._subTransferLog||[]).push(lr);}catch(e){console.warn(e);}}
   closeM();
   var body=document.getElementById('emp-rating-body');if(body)renderAdminEmpRating(body);
   alert('تم النقل');
