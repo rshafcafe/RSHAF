@@ -1669,11 +1669,12 @@ function renderVisits(){
     '<span style="font-size:10px;color:#8E8E93;">'+pct+'%'+(exemptDaysArr.length?' · ⚡ '+exemptDaysArr.length+' يوم معفى':'')+'</span>'+
     '<div style="display:flex;gap:6px;">'+'<button onclick="openAdminExemption(this)" data-empid="'+empId+'" data-wk="'+week+'" style="font-size:10px;color:#D97706;background:#FEF3C7;border:none;border-radius:6px;padding:3px 8px;cursor:pointer;">⚡ إعفاء</button>'+'<button onclick="openVisitSettings(\''+empId+'\')" style="font-size:10px;color:#5046E5;background:none;border:none;cursor:pointer;">⚙️ إعداد</button>'+'</div>'+
     '</div></div>';
-  if(!branches.length){
+  var _ovN=getOversightBranches(emp,wkSat,wkFri).length;
+  if(!branches.length&&!_ovN){
     h+='<div class="empty-st"><div style="font-size:36px;">🗺️</div><div style="font-size:13px;margin-top:10px;">لا توجد فروع<br>اضغط إعداد ⚙️</div></div>';
     body.innerHTML=h;return;
   }
-  h+='<div class="sechd">الفروع</div>';
+  if(branches.length)h+='<div class="sechd">الفروع</div>';
   h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">';
   branches.forEach(function(b,i){
     var brV=weekVisits.filter(function(v){return vMatchBranch(v,b&&b.branchId||'',i);});
@@ -2443,7 +2444,16 @@ function _branchNameById(id){var en=_allBranchEntries().find(function(x){return 
 function ovBranchesSectionHtml(emp,wkSat,wkFri,isAdmin){
   var ov=getOversightBranches(emp,wkSat,wkFri);if(!ov.length)return '';
   var s=_fmt(wkSat),e=_fmt(wkFri);
-  var h='<div class="sechd">'+(supType(emp)==='quality'?'🔍 فروع الجودة — اضغط على الفرع للزيارة والتقييم':'👁️ فروع مدير التشغيل — زيارة فقط')+'</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">';
+  var _vis=[],_not=[],_part=[];
+  ov.forEach(function(b){var n=(visitsList||[]).filter(function(v){return v.empId===emp.id&&v.branchId===b.branchId&&v.date>=s&&v.date<=e;}).length;
+    var t=Math.round(((b.targetMorning||0)+(b.targetEvening||0))*Math.min(1,b._share)+1e-9);
+    if(!n)_not.push(b.name);else if(t&&n<t)_part.push(b.name+' ('+n+'/'+t+')');else _vis.push(b.name+(n>1?' ('+n+')':''));});
+  var h='<div style="background:#fff;border-radius:12px;border:1px solid #E5E5EA;padding:11px 12px;margin-bottom:12px;font-size:12px;line-height:1.8;">'+
+    '<div style="font-weight:800;margin-bottom:4px;">📍 زار '+(_vis.length+_part.length)+' من '+ov.length+' فرع هذا الأسبوع</div>'+
+    (_not.length?'<div style="color:#DC2626;"><b>❌ ما زارها ('+_not.length+'):</b> '+_not.map(esc).join('، ')+'</div>':'<div style="color:#16A34A;font-weight:700;">✓ زار كل الفروع</div>')+
+    (_part.length?'<div style="color:#D97706;"><b>⏳ زيارات ناقصة ('+_part.length+'):</b> '+_part.map(esc).join('، ')+'</div>':'')+
+    (_vis.length?'<div style="color:#16A34A;"><b>✓ مكتملة ('+_vis.length+'):</b> '+_vis.map(esc).join('، ')+'</div>':'')+'</div>';
+  h+='<div class="sechd">'+(supType(emp)==='quality'?'🔍 فروع الجودة — اضغط على الفرع للزيارة والتقييم':'👁️ فروع مدير التشغيل — زيارة فقط')+'</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">';
   ov.forEach(function(b){
     var bv=(visitsList||[]).filter(function(v){return v.empId===emp.id&&v.branchId===b.branchId&&v.date>=s&&v.date<=e;});
     var mV=bv.filter(function(v){return v.time==='morning';}).length,eV=bv.length-mV;
